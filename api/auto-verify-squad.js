@@ -4,11 +4,16 @@
 // 3. Matches player-submitted UTR against real credit records
 // 4. Auto-approves squad in Supabase when matched
 
-const SUPABASE_URL = process.env.SUPABASE_URL || "https://vufeeywjdrxxxdkwwkzx.supabase.co";
-const SUPABASE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1ZmVleXdqZHJ4eHhka3d3a3p4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjI1ODQsImV4cCI6MjEwMjUzODU4NH0.kKTxCwYDaDuVEcanoEn33F_et3RCfHTyIlZyBqq_XNs";
+import {
+  SUPABASE_URL,
+  getSupabaseServiceKey,
+  applySecurityHeaders,
+  applyCors,
+  parseCookies,
+  verifyCsrfOrigin
+} from './_lib/security.js';
+
+const SUPABASE_KEY = getSupabaseServiceKey();
 
 const PAYMENT_SENDERS = [
   "no-reply@famapp.in", "alerts@famapp.in", "payments@famapp.in", "support@famapp.in", "support@triotech.co.in",
@@ -22,20 +27,6 @@ const PAYMENT_SENDERS = [
   "alerts@axisbank.com", "alerts@kotak.com", "alerts@pnb.co.in", "alerts@bankofbaroda.com",
   "alerts@cred.club", "alerts@jupiter.money", "alerts@fi.money"
 ];
-
-function parseCookies(cookieHeader) {
-  const out = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx > 0) {
-      const k = part.slice(0, idx).trim();
-      const v = part.slice(idx + 1).trim();
-      try { out[k] = decodeURIComponent(v); } catch (e) { out[k] = v; }
-    }
-  }
-  return out;
-}
 
 function extractMessageText(msgData) {
   const parts = [];
@@ -74,10 +65,8 @@ function attachVerifiedAlerts(tourney, alerts) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  applySecurityHeaders(res);
+  applyCors(req, res, 'POST,OPTIONS', 'Content-Type,Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -85,6 +74,10 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed. Use POST.' });
+  }
+
+  if (!verifyCsrfOrigin(req)) {
+    return res.status(403).json({ error: 'Cross-site request blocked.' });
   }
 
   try {

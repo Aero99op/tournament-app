@@ -1,20 +1,9 @@
 // Serverless Webhook Endpoint for Bank SMS & PhonePe App Notification Auto-Verification
 // Works on Vercel Serverless & Cloudflare Pages Edge Runtime (Zero dependencies, pure Web Standards)
 
-const SUPABASE_URL = process.env.SUPABASE_URL || "https://vufeeywjdrxxxdkwwkzx.supabase.co";
-const SUPABASE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1ZmVleXdqZHJ4eHhka3d3a3p4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjI1ODQsImV4cCI6MjEwMjUzODU4NH0.kKTxCwYDaDuVEcanoEn33F_et3RCfHTyIlZyBqq_XNs";
+import { SUPABASE_URL, getSupabaseServiceKey, applySecurityHeaders, safeEqual } from './_lib/security.js';
 
-function safeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
+const SUPABASE_KEY = getSupabaseServiceKey();
 
 function getTourneyEntryFee(t) {
   if (t.entry_fee !== undefined && t.entry_fee !== null) return Number(t.entry_fee) || 0;
@@ -38,6 +27,7 @@ function attachVerifiedAlerts(t, alerts) {
 }
 
 export default async function handler(req, res) {
+  applySecurityHeaders(res);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
   res.setHeader(

@@ -1,12 +1,17 @@
 // Serverless API to Scan Gmail Payment Alerts & Auto-Approve Squads in Supabase
-// Works on Vercel & Cloudflare Edge (Zero dependencies)
+// Restricted to authenticated Organizer sessions; scoped exclusively to organizer's own tournaments
 
-const SUPABASE_URL = process.env.SUPABASE_URL || "https://vufeeywjdrxxxdkwwkzx.supabase.co";
-const SUPABASE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1ZmVleXdqZHJ4eHhka3d3a3p4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjI1ODQsImV4cCI6MjEwMjUzODU4NH0.kKTxCwYDaDuVEcanoEn33F_et3RCfHTyIlZyBqq_XNs";
+import {
+  SUPABASE_URL,
+  getSupabaseServiceKey,
+  applySecurityHeaders,
+  applyCors,
+  parseCookies,
+  getSessionUser,
+  verifyCsrfOrigin
+} from './_lib/security.js';
 
+const SUPABASE_KEY = getSupabaseServiceKey();
 const DEFAULT_GOOGLE_CLIENT_ID = "1030679144152-9o499o7dpfoo5u7o9eir9hn4hplq6k61.apps.googleusercontent.com";
 
 const PAYMENT_SENDERS = [
@@ -27,20 +32,6 @@ const PAYMENT_SENDERS = [
   // Neo-Banks
   "alerts@cred.club", "alerts@jupiter.money", "alerts@fi.money"
 ];
-
-function parseCookies(cookieHeader) {
-  const out = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx > 0) {
-      const k = part.slice(0, idx).trim();
-      const v = part.slice(idx + 1).trim();
-      try { out[k] = decodeURIComponent(v); } catch (e) { out[k] = v; }
-    }
-  }
-  return out;
-}
 
 async function refreshGoogleToken(refreshToken) {
   const clientId = process.env.GOOGLE_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID;
@@ -103,10 +94,8 @@ function attachVerifiedAlerts(t, alerts) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  applySecurityHeaders(res);
+  applyCors(req, res, 'POST,OPTIONS', 'Content-Type,Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -114,6 +103,18 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed. Use POST.' });
+  }
+
+  if (!verifyCsrfOrigin(req)) {
+    return res.status(403).json({ error: 'Cross-site request blocked.' });
+  }
+
+  const sessionUser = getSessionUser(req);
+  if (!sessionUser) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in with Mobile OTP.' });
+  }
+  if (sessionUser.role !== 'organizer') {
+    return res.status(403).json({ error: 'Access denied: only Organizer accounts can run Gmail payment scans.' });
   }
 
   try {
@@ -134,7 +135,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const organizerId = req.body?.organizer_id ? String(req.body.organizer_id) : '';
+    const organizerId = String(sessionUser.id);
     const scannedAlerts = [];
 
     const fromClause = `from:(${PAYMENT_SENDERS.join(" OR ")})`;

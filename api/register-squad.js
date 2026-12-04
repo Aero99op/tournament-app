@@ -1,32 +1,16 @@
 // Server-Side Squad Registration & Roster Edit Endpoint
-// Enforces deadlines, slot limits, duplicate UTR checks, and ownership/editToken authorization
+// Enforces Mobile OTP session auth, deadlines, slot limits, duplicate UTR checks, and ownership/editToken authorization
 
 import crypto from 'crypto';
-
-const SUPABASE_URL = process.env.SUPABASE_URL || "https://vufeeywjdrxxxdkwwkzx.supabase.co";
-const SUPABASE_ANON_KEY =
-  process.env.SUPABASE_ANON_KEY ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1ZmVleXdqZHJ4eHhka3d3a3p4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjI1ODQsImV4cCI6MjEwMjUzODU4NH0.kKTxCwYDaDuVEcanoEn33F_et3RCfHTyIlZyBqq_XNs";
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
-
-async function getSupabaseAuthUser(authHeader) {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
-  if (!token) return null;
-  try {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-      headers: {
-        "apikey": SUPABASE_ANON_KEY,
-        "Authorization": `Bearer ${token}`
-      }
-    });
-    if (!res.ok) return null;
-    const user = await res.json();
-    return user && user.id ? user : null;
-  } catch (e) {
-    return null;
-  }
-}
+import {
+  SUPABASE_URL,
+  getSupabaseServiceKey,
+  applySecurityHeaders,
+  applyCors,
+  getSessionUser,
+  verifyCsrfOrigin,
+  sanitizeText
+} from './_lib/security.js';
 
 function getTourneyMeta(t) {
   const pts = t.placement_points || {};
@@ -53,10 +37,8 @@ function sanitizeTeamForClient(team) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  applySecurityHeaders(res);
+  applyCors(req, res, 'POST,OPTIONS', 'Content-Type');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -66,8 +48,12 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed. Use POST.' });
   }
 
+  if (!verifyCsrfOrigin(req)) {
+    return res.status(403).json({ error: 'Cross-site request blocked.' });
+  }
+
   try {
-    const authUser = await getSupabaseAuthUser(req.headers.authorization || '');
+    const sessionUser = getSessionUser(req);
     const body = req.body || {};
     const tourneyId = body.tourneyId !== undefined && body.tourneyId !== null ? String(body.tourneyId).trim() : '';
     const mode = body.mode === 'edit' ? 'edit' : 'register';
@@ -76,15 +62,17 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Missing or invalid tourneyId' });
     }
 
-    if (mode === 'register' && !authUser) {
-      return res.status(401).json({ error: 'Authentication required to register a squad.' });
+    if (mode === 'register' && !sessionUser) {
+      return res.status(401).json({ error: 'Mobile OTP sign-in required to register a squad.' });
     }
+
+    const supabaseKey = getSupabaseServiceKey();
 
     // Fetch all tournaments (needed for duplicate UTR check across tournaments)
     const getRes = await fetch(`${SUPABASE_URL}/rest/v1/tournaments?select=*`, {
       headers: {
-        "apikey": SUPABASE_KEY,
-        "Authorization": `Bearer ${SUPABASE_KEY}`
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`
       }
     });
 
@@ -116,19 +104,19 @@ export default async function handler(req, res) {
     const entryFee = tourney.entry_fee !== undefined ? Number(tourney.entry_fee) : Number(meta.entryFee || 0);
     const isPaidTourney = entryType === 'PAID' && entryFee > 0;
 
-    const squadName = String(body.squadName || '').trim().slice(0, 64);
-    const squadTag = String(body.squadTag || squadName.slice(0, 4).toUpperCase()).trim().slice(0, 12);
-    const leaderName = String(body.leaderName || '').trim().slice(0, 64);
-    const leaderIGN = String(body.leaderIGN || '').trim().slice(0, 64);
-    const leaderUID = String(body.leaderUID || '').trim().slice(0, 32);
-    const whatsapp = String(body.whatsapp || '').trim().slice(0, 24);
-    const email = String(body.email || '').trim().slice(0, 128);
-    const p2IGN = String(body.p2IGN || '').trim().slice(0, 64);
-    const p2UID = String(body.p2UID || '').trim().slice(0, 32);
-    const p3IGN = String(body.p3IGN || '').trim().slice(0, 64);
-    const p3UID = String(body.p3UID || '').trim().slice(0, 32);
-    const p4IGN = String(body.p4IGN || '').trim().slice(0, 64);
-    const p4UID = String(body.p4UID || '').trim().slice(0, 32);
+    const squadName = sanitizeText(body.squadName, 64);
+    const squadTag = sanitizeText(body.squadTag || squadName.slice(0, 4).toUpperCase(), 12).toUpperCase();
+    const leaderName = sanitizeText(body.leaderName, 64);
+    const leaderIGN = sanitizeText(body.leaderIGN, 64);
+    const leaderUID = sanitizeText(body.leaderUID, 32);
+    const whatsapp = sanitizeText(body.whatsapp || sessionUser?.phone || '', 24);
+    const email = sanitizeText(body.email, 128);
+    const p2IGN = sanitizeText(body.p2IGN, 64);
+    const p2UID = sanitizeText(body.p2UID, 32);
+    const p3IGN = sanitizeText(body.p3IGN, 64);
+    const p3UID = sanitizeText(body.p3UID, 32);
+    const p4IGN = sanitizeText(body.p4IGN, 64);
+    const p4UID = sanitizeText(body.p4UID, 32);
 
     if (!squadName || !leaderName || !leaderIGN || !leaderUID || !whatsapp) {
       return res.status(400).json({ error: 'Missing required squad or captain details.' });
@@ -140,11 +128,11 @@ export default async function handler(req, res) {
     }
 
     const playersList = [
-      { name: leaderIGN, uid: leaderUID, role: "IGL (Captain)" }
+      { name: leaderIGN, uid: leaderUID, role: 'IGL (Captain)' }
     ];
-    if (p2IGN) playersList.push({ name: p2IGN, uid: p2UID || "N/A", role: "Entry Fragger / Rusher" });
-    if (p3IGN) playersList.push({ name: p3IGN, uid: p3UID || "N/A", role: "Support / Sniper" });
-    if (p4IGN) playersList.push({ name: p4IGN, uid: p4UID || "N/A", role: "Support / Substitute" });
+    if (p2IGN) playersList.push({ name: p2IGN, uid: p2UID || 'N/A', role: 'Entry Fragger / Rusher' });
+    if (p3IGN) playersList.push({ name: p3IGN, uid: p3UID || 'N/A', role: 'Support / Sniper' });
+    if (p4IGN) playersList.push({ name: p4IGN, uid: p4UID || 'N/A', role: 'Support / Substitute' });
 
     if (mode === 'edit') {
       const editIdx = Number(body.teamIdx);
@@ -154,9 +142,22 @@ export default async function handler(req, res) {
 
       const targetSquad = teams[editIdx];
       const ownerId = tourney.user_id || meta.userId || null;
-      const isOwner = Boolean(authUser && ownerId && String(authUser.id) === String(ownerId));
-      const isCreatorUser = Boolean(authUser && targetSquad.registeredByUserId && String(authUser.id) === String(targetSquad.registeredByUserId));
-      const hasValidEditToken = Boolean(body.editToken && targetSquad.editToken && String(body.editToken) === String(targetSquad.editToken));
+      const isOwner = Boolean(
+        sessionUser &&
+        sessionUser.role === 'organizer' &&
+        ownerId &&
+        String(sessionUser.id) === String(ownerId)
+      );
+      const isCreatorUser = Boolean(
+        sessionUser &&
+        targetSquad.registeredByUserId &&
+        String(sessionUser.id) === String(targetSquad.registeredByUserId)
+      );
+      const hasValidEditToken = Boolean(
+        body.editToken &&
+        targetSquad.editToken &&
+        String(body.editToken) === String(targetSquad.editToken)
+      );
 
       if (!isOwner && !isCreatorUser && !hasValidEditToken) {
         return res.status(403).json({ error: 'Permission denied: you can only edit your own registered squad.' });
@@ -172,10 +173,10 @@ export default async function handler(req, res) {
       const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/tournaments?id=eq.${encodeURIComponent(tourneyId)}`, {
         method: 'PATCH',
         headers: {
-          "apikey": SUPABASE_KEY,
-          "Authorization": `Bearer ${SUPABASE_KEY}`,
-          "Content-Type": "application/json",
-          "Prefer": "return=minimal"
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal'
         },
         body: JSON.stringify({ teams })
       });
@@ -193,10 +194,6 @@ export default async function handler(req, res) {
     }
 
     // New registration
-    if (!authUser) {
-      return res.status(401).json({ error: 'Authentication required to register a squad.' });
-    }
-
     if (teams.length >= maxSlots) {
       return res.status(409).json({ error: `Registration closed: all ${maxSlots} squad slots are filled.` });
     }
@@ -222,7 +219,7 @@ export default async function handler(req, res) {
 
       const rawProof = typeof body.paymentProof === 'string' ? body.paymentProof : '';
       if (rawProof) {
-        if (!rawProof.startsWith('data:image/') || rawProof.length > 350000) {
+        if (!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(rawProof) || rawProof.length > 350000) {
           return res.status(400).json({ error: 'Invalid or oversized payment proof image.' });
         }
         paymentProof = rawProof;
@@ -239,7 +236,7 @@ export default async function handler(req, res) {
 
     const assignedSlot = teams.length + 1;
     const editToken = crypto.randomBytes(16).toString('hex');
-    const trCode = String(body.trCode || '').trim() || `VTX${Math.floor(100000 + Math.random() * 900000)}`;
+    const trCode = sanitizeText(body.trCode || '', 24) || `VTX${Math.floor(100000 + Math.random() * 900000)}`;
 
     const newSquad = {
       slot: assignedSlot,
@@ -257,7 +254,7 @@ export default async function handler(req, res) {
       paymentProof,
       registeredAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       trCode,
-      registeredByUserId: authUser.id,
+      registeredByUserId: sessionUser.id,
       editToken
     };
 
@@ -266,10 +263,10 @@ export default async function handler(req, res) {
     const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/tournaments?id=eq.${encodeURIComponent(tourneyId)}`, {
       method: 'PATCH',
       headers: {
-        "apikey": SUPABASE_KEY,
-        "Authorization": `Bearer ${SUPABASE_KEY}`,
-        "Content-Type": "application/json",
-        "Prefer": "return=minimal"
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal'
       },
       body: JSON.stringify({ teams })
     });

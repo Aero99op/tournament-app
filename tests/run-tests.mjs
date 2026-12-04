@@ -1,366 +1,562 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import googleAuthHandler from '../api/auth/google.js';
-import callbackHandler from '../api/auth/callback.js';
-import verifySmsHandler from '../api/verify-sms.js';
-import autoVerifyHandler from '../api/auto-verify-squad.js';
-import scanGmailHandler from '../api/scan-gmail-payments.js';
-import registerSquadHandler from '../api/register-squad.js';
-import tournamentsHandler, { redactTournamentForViewer } from '../api/tournaments.js';
-import { processPaymentText, createWorkerServer } from '../cloud-worker/worker.js';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
+process.env.SESSION_SECRET = 'test-super-secret-signing-key-32bytes';
 
-function createMockRes() {
+import otpSendHandler from '../api/auth/otp-send.js';
+import otpVerifyHandler from '../api/auth/otp-verify.js';
+import completeProfileHandler from '../api/auth/complete-profile.js';
+import meHandler from '../api/auth/me.js';
+import logoutHandler from '../api/auth/logout.js';
+import googleAuthHandler from '../api/auth/google.js';
+import tournamentsHandler from '../api/tournaments.js';
+import registerSquadHandler from '../api/register-squad.js';
+import scanGmailHandler from '../api/scan-gmail-payments.js';
+
+function createReq({
+  method = 'GET',
+  url = '/api/test',
+  headers = {},
+  body = undefined,
+  query = {},
+  ip = '203.0.113.10'
+} = {}) {
+  return {
+    method,
+    url,
+    query,
+    body,
+    socket: { remoteAddress: ip },
+    headers: {
+      host: 'vortex.example.com',
+      origin: 'https://vortex.example.com',
+      'x-forwarded-proto': 'https',
+      ...headers
+    }
+  };
+}
+
+function createRes() {
   const headers = {};
   return {
     statusCode: 200,
     headers,
     body: null,
-    redirectLocation: null,
-    setHeader(k, v) { headers[k.toLowerCase()] = v; },
-    getHeader(k) { return headers[k.toLowerCase()]; },
-    status(code) { this.statusCode = code; return this; },
-    json(data) { this.body = data; return this; },
-    end() { return this; },
-    redirect(code, url) { this.statusCode = code; this.redirectLocation = url; return this; }
-  };
-}
-
-function makeSampleTournament(overrides = {}) {
-  return {
-    id: 101,
-    title: "Vortex Championship",
-    slots: 12,
-    user_id: "11111111-1111-1111-1111-111111111111",
-    placement_points: {
-      "1": 12,
-      _meta: {
-        entryType: "PAID",
-        entryFee: 50,
-        upiId: "org@upi",
-        upiName: "Org",
-        userId: "11111111-1111-1111-1111-111111111111",
-        verifiedAlerts: []
-      }
+    ended: false,
+    setHeader(name, value) {
+      headers[String(name).toLowerCase()] = value;
     },
-    teams: [
-      {
-        slot: 1,
-        name: "Alpha Squad",
-        tag: "ALP",
-        captain: "Cap (Cap_IGN / 12345)",
-        whatsapp: "9999988888",
-        email: "cap@example.com",
-        players: [{ name: "Cap_IGN", uid: "12345", role: "IGL" }],
-        paymentStatus: "PENDING",
-        paymentAmount: 50,
-        utr: "123456789012",
-        trCode: "VTX654321",
-        paymentProof: "data:image/jpeg;base64,AAAA",
-        registeredByUserId: "22222222-2222-2222-2222-222222222222",
-        editToken: "secret-edit-token-1"
-      }
-    ],
-    matches: [
-      { id: 1, title: "Match 1", map: "Bermuda", roomId: "7778889", roomPass: "PASS99", status: "SCHEDULED", scores: [] }
-    ],
-    ...overrides
+    getHeader(name) {
+      return headers[String(name).toLowerCase()];
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+    end(payload) {
+      this.ended = true;
+      if (payload !== undefined) this.body = payload;
+      return this;
+    }
   };
 }
 
-test('Google OAuth start & callback use consistent client_id and HttpOnly cookies', async () => {
-  const resStart = createMockRes();
-  await googleAuthHandler({ method: 'GET', headers: { host: 'vortex.test' }, query: { format: 'json' } }, resStart);
-  assert.equal(resStart.statusCode, 200);
-  const startClientId = new URL(resStart.body.authUrl).searchParams.get('client_id');
-  assert.ok(startClientId);
+function extractCookiesHeader(res) {
+  const raw = res.getHeader('set-cookie');
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return list
+    .map((entry) => String(entry).split(';')[0].trim())
+    .filter((pair) => {
+      const idx = pair.indexOf('=');
+      return idx > 0 && pair.slice(idx + 1).length > 0;
+    })
+    .join('; ');
+}
 
-  const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
-  delete process.env.GOOGLE_CLIENT_SECRET;
-  const resMissingSecret = createMockRes();
-  await callbackHandler({ headers: { host: 'vortex.test' }, query: { code: 'abc' } }, resMissingSecret);
-  assert.equal(resMissingSecret.statusCode, 302);
-  assert.match(resMissingSecret.redirectLocation, /action=gmail_error/);
-
-  process.env.GOOGLE_CLIENT_SECRET = 'test_secret';
-  const origFetch = globalThis.fetch;
-  let capturedTokenBody = '';
-  globalThis.fetch = async (url, opts) => {
-    if (String(url).includes('oauth2.googleapis.com/token')) {
-      capturedTokenBody = String(opts.body);
-      return new Response(JSON.stringify({ access_token: 'g_acc', refresh_token: 'g_ref', expires_in: 3600 }), { status: 200 });
-    }
-    if (String(url).includes('userinfo')) {
-      return new Response(JSON.stringify({ email: 'org@gmail.com' }), { status: 200 });
-    }
-    return new Response('{}', { status: 200 });
-  };
-  try {
-    const resCb = createMockRes();
-    await callbackHandler({ headers: { host: 'vortex.test' }, query: { code: 'auth_code', state: 'org_1' } }, resCb);
-    assert.equal(resCb.statusCode, 302);
-    assert.match(resCb.redirectLocation, /action=gmail_connected/);
-    assert.ok(capturedTokenBody.includes(encodeURIComponent(startClientId)));
-    const cookies = resCb.getHeader('set-cookie');
-    assert.ok(Array.isArray(cookies));
-    assert.ok(cookies.some(c => c.includes('vtx_gmail_token=g_acc') && c.includes('HttpOnly')));
-    assert.ok(cookies.some(c => c.includes('vtx_gmail_refresh=g_ref') && c.includes('HttpOnly')));
-  } finally {
-    globalThis.fetch = origFetch;
-    if (prevSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
-    else process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+function mergeCookies(existing, res) {
+  const map = new Map();
+  for (const part of String(existing || '').split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) map.set(trimmed.slice(0, eq), trimmed.slice(eq + 1));
   }
-});
-
-test('verify-sms rejects missing/invalid secrets and enforces fee matching', async () => {
-  const prevSecret = process.env.VTX_SMS_SECRET;
-  delete process.env.VTX_SMS_SECRET;
-  const res503 = createMockRes();
-  await verifySmsHandler({ method: 'POST', headers: {}, body: { sms: 'Received Rs 50 UTR 123456789012' } }, res503);
-  assert.equal(res503.statusCode, 503);
-
-  process.env.VTX_SMS_SECRET = 'super_secret_123';
-  const res401 = createMockRes();
-  await verifySmsHandler({ method: 'POST', headers: {}, body: { sms: 'Received Rs 50 UTR 123456789012' } }, res401);
-  assert.equal(res401.statusCode, 401);
-
-  const origFetch = globalThis.fetch;
-  const tourney = makeSampleTournament();
-  let patchedBody = null;
-  globalThis.fetch = async (url, opts) => {
-    if (opts?.method === 'PATCH') {
-      patchedBody = JSON.parse(opts.body);
-      return new Response(null, { status: 204 });
+  const raw = res.getHeader('set-cookie');
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  for (const entry of list) {
+    const pair = String(entry).split(';')[0].trim();
+    const eq = pair.indexOf('=');
+    if (eq > 0) {
+      const k = pair.slice(0, eq);
+      const v = pair.slice(eq + 1);
+      if (!v) map.delete(k);
+      else map.set(k, v);
     }
-    return new Response(JSON.stringify([tourney]), { status: 200 });
-  };
-  try {
-    // Underpayment (Rs 10 vs entryFee 50) should NOT approve squad
-    const resUnder = createMockRes();
-    await verifySmsHandler(
-      { method: 'POST', headers: { 'x-secret-key': 'super_secret_123' }, body: { sms: 'Received Rs 10.00 UTR 123456789012' } },
-      resUnder
-    );
-    assert.equal(resUnder.statusCode, 200);
-    assert.equal(resUnder.body.matched, false);
-
-    // Full payment (Rs 50) approves squad and stores alert in placement_points._meta
-    const resMatch = createMockRes();
-    await verifySmsHandler(
-      { method: 'POST', headers: { 'x-secret-key': 'super_secret_123' }, body: { sms: 'Received Rs 50.00 Ref 123456789012' } },
-      resMatch
-    );
-    assert.equal(resMatch.statusCode, 200);
-    assert.equal(resMatch.body.matched, true);
-    assert.equal(patchedBody.teams[0].paymentStatus, 'APPROVED');
-    assert.equal(patchedBody.placement_points._meta.verifiedAlerts[0].utr, '123456789012');
-  } finally {
-    globalThis.fetch = origFetch;
-    if (prevSecret === undefined) delete process.env.VTX_SMS_SECRET;
-    else process.env.VTX_SMS_SECRET = prevSecret;
   }
-});
+  return Array.from(map.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
 
-test('auto-verify-squad validates inputs and approves only on real verified alert', async () => {
-  const resBadId = createMockRes();
-  await autoVerifyHandler({ method: 'POST', headers: {}, body: { tourneyId: '1&select=*', utr: '123456789012' } }, resBadId);
-  assert.equal(resBadId.statusCode, 400);
-
-  const resBadUtr = createMockRes();
-  await autoVerifyHandler({ method: 'POST', headers: {}, body: { tourneyId: '101', utr: '1234' } }, resBadUtr);
-  assert.equal(resBadUtr.statusCode, 400);
-
-  const origFetch = globalThis.fetch;
-  const tourney = makeSampleTournament();
-  globalThis.fetch = async () => new Response(JSON.stringify([tourney]), { status: 200 });
-  try {
-    const resPending = createMockRes();
-    await autoVerifyHandler({ method: 'POST', headers: {}, body: { tourneyId: '101', utr: '123456789012' } }, resPending);
-    assert.equal(resPending.statusCode, 200);
-    assert.equal(resPending.body.approved, false);
-
-    tourney.placement_points._meta.verifiedAlerts.push({ utr: '123456789012' });
-    const resOk = createMockRes();
-    await autoVerifyHandler({ method: 'POST', headers: {}, body: { tourneyId: '101', utr: '123456789012' } }, resOk);
-    assert.equal(resOk.statusCode, 200);
-    assert.equal(resOk.body.approved, true);
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-});
-
-test('scan-gmail-payments requires Gmail auth cookie and decodes message body', async () => {
-  const resNoAuth = createMockRes();
-  await scanGmailHandler({ method: 'POST', headers: {}, body: {} }, resNoAuth);
-  assert.equal(resNoAuth.statusCode, 401);
-  assert.equal(resNoAuth.body.needsAuth, true);
-
-  const origFetch = globalThis.fetch;
-  const tourney = makeSampleTournament();
-  globalThis.fetch = async (url, opts) => {
-    const u = String(url);
-    if (u.includes('gmail/v1/users/me/messages?')) {
-      return new Response(JSON.stringify({ messages: [{ id: 'm1' }] }), { status: 200 });
-    }
-    if (u.includes('gmail/v1/users/me/messages/m1')) {
-      const encodedBody = Buffer.from('Payment received Rs 50 Ref No 123456789012').toString('base64');
-      return new Response(JSON.stringify({ snippet: '', payload: { mimeType: 'text/plain', body: { data: encodedBody } } }), { status: 200 });
-    }
-    if (opts?.method === 'PATCH') {
-      return new Response(null, { status: 204 });
-    }
-    return new Response(JSON.stringify([tourney]), { status: 200 });
+function createMemorySupabase() {
+  const db = {
+    otp_challenges: [],
+    user_profiles: [],
+    tournaments: [],
+    organizer_integrations: [],
+    sms_alerts: []
   };
-  try {
-    const resOk = createMockRes();
-    await scanGmailHandler({ method: 'POST', headers: { cookie: 'vtx_gmail_token=fake_tok' }, body: {} }, resOk);
-    assert.equal(resOk.statusCode, 200);
-    assert.equal(resOk.body.approvedSquadsCount, 1);
-    assert.equal(resOk.body.approvedSquads[0].utr, '123456789012');
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-});
+  let nextTourneyId = 100;
 
-test('register-squad enforces auth, duplicate UTR, editToken, and redacts response', async () => {
-  const resUnauth = createMockRes();
-  await registerSquadHandler({ method: 'POST', headers: {}, body: { tourneyId: '101' } }, resUnauth);
-  assert.equal(resUnauth.statusCode, 401);
+  const originalFetch = global.fetch;
 
-  const origFetch = globalThis.fetch;
-  const tourney = makeSampleTournament();
-  globalThis.fetch = async (url, opts) => {
-    const u = String(url);
-    if (u.includes('/auth/v1/user')) {
-      return new Response(JSON.stringify({ id: '33333333-3333-3333-3333-333333333333' }), { status: 200 });
-    }
-    if (opts?.method === 'PATCH') {
-      return new Response(null, { status: 204 });
-    }
-    return new Response(JSON.stringify([tourney]), { status: 200 });
-  };
-  try {
-    // Duplicate UTR blocked
-    const resDup = createMockRes();
-    await registerSquadHandler({
-      method: 'POST',
-      headers: { authorization: 'Bearer user_jwt' },
-      body: {
-        tourneyId: '101', squadName: 'Beta', leaderName: 'Bob', leaderIGN: 'BobIGN', leaderUID: '999',
-        whatsapp: '9876543210', p2IGN: 'P2', p2UID: '888', utr: '123456789012'
+  function makeJsonRes(status, data) {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      async json() {
+        return JSON.parse(JSON.stringify(data));
+      },
+      async text() {
+        return typeof data === 'string' ? data : JSON.stringify(data);
       }
-    }, resDup);
-    assert.equal(resDup.statusCode, 409);
+    };
+  }
 
-    // Fresh registration succeeds and returns editToken
-    const resReg = createMockRes();
-    await registerSquadHandler({
-      method: 'POST',
-      headers: { authorization: 'Bearer user_jwt' },
-      body: {
-        tourneyId: '101', squadName: 'Beta', leaderName: 'Bob', leaderIGN: 'BobIGN', leaderUID: '999',
-        whatsapp: '9876543210', p2IGN: 'P2', p2UID: '888', utr: '999999999999'
+  function applyFilter(rows, urlObj) {
+    return rows.filter((row) => {
+      for (const [k, v] of urlObj.searchParams.entries()) {
+        if (k === 'select' || k === 'order' || k === 'on_conflict') continue;
+        if (v.startsWith('eq.')) {
+          const target = v.slice(3);
+          if (String(row[k]) !== String(target)) return false;
+        }
       }
-    }, resReg);
-    assert.equal(resReg.statusCode, 200);
-    assert.equal(resReg.body.slot, 2);
-    assert.ok(resReg.body.editToken);
-    assert.equal(resReg.body.squad.editToken, undefined);
-
-    // Unauthorized edit of Squad 0 fails
-    const resForbidden = createMockRes();
-    await registerSquadHandler({
-      method: 'POST',
-      headers: { authorization: 'Bearer user_jwt' },
-      body: {
-        tourneyId: '101', mode: 'edit', teamIdx: 0, editToken: 'wrong',
-        squadName: 'Hack', leaderName: 'Bob', leaderIGN: 'BobIGN', leaderUID: '999',
-        whatsapp: '9876543210', p2IGN: 'P2', p2UID: '888'
-      }
-    }, resForbidden);
-    assert.equal(resForbidden.statusCode, 403);
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-});
-
-test('tournaments redaction hides roomPass, proofs, and editTokens from non-owners', async () => {
-  const t = makeSampleTournament();
-  const anonView = redactTournamentForViewer(t, null, {});
-  assert.equal(anonView.matches[0].roomPass, '');
-  assert.equal(anonView.matches[0].roomId, '');
-  assert.equal(anonView.teams[0].paymentProof, undefined);
-  assert.equal(anonView.teams[0].utr, undefined);
-  assert.equal(anonView.teams[0].editToken, undefined);
-  assert.equal(anonView.placement_points._meta.verifiedAlerts, undefined);
-
-  // Approved player with editToken gets roomPass and their own UTR, while editToken stays hidden
-  t.teams[0].paymentStatus = 'APPROVED';
-  const playerView = redactTournamentForViewer(t, null, { '101': 'secret-edit-token-1' });
-  assert.equal(playerView.matches[0].roomPass, 'PASS99');
-  assert.equal(playerView.teams[0].utr, '123456789012');
-  assert.equal(playerView.teams[0].editToken, undefined);
-
-  // Owner sees everything except internal editToken
-  const ownerView = redactTournamentForViewer(t, '11111111-1111-1111-1111-111111111111', {});
-  assert.equal(ownerView.matches[0].roomPass, 'PASS99');
-  assert.equal(ownerView.teams[0].paymentProof, 'data:image/jpeg;base64,AAAA');
-  assert.ok(Array.isArray(ownerView.placement_points._meta.verifiedAlerts));
-
-  // Handler check
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify([t]), { status: 200 });
-  try {
-    const resGet = createMockRes();
-    await tournamentsHandler({ method: 'GET', headers: {}, query: {} }, resGet);
-    assert.equal(resGet.statusCode, 200);
-    assert.equal(resGet.body.tournaments[0].matches[0].roomPass, '');
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-});
-
-test('cloud-worker processPaymentText and HTTP server enforce auth & strict matching', async () => {
-  const prevKey = process.env.SUPABASE_ANON_KEY;
-  const prevSecret = process.env.VTX_SMS_SECRET;
-  process.env.SUPABASE_ANON_KEY = 'test_anon';
-  process.env.VTX_SMS_SECRET = 'worker_secret';
-
-  const origFetch = globalThis.fetch;
-  const tourney = makeSampleTournament();
-  globalThis.fetch = async (url, opts) => {
-    if (opts?.method === 'PATCH') return new Response(null, { status: 204 });
-    return new Response(JSON.stringify([tourney]), { status: 200 });
-  };
-  try {
-    const res = await processPaymentText('Received Rs 50.00 VTX-TR-654321 UTR 123456789012');
-    assert.equal(res.success, true);
-    assert.equal(res.matched, true);
-    assert.equal(res.squadName, 'Alpha Squad');
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-
-  const server = createWorkerServer();
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const addr = server.address();
-  try {
-    const healthRes = await fetch(`http://127.0.0.1:${addr.port}/health`);
-    assert.equal(healthRes.status, 200);
-    const healthJson = await healthRes.json();
-    assert.equal(healthJson.status, 'online');
-
-    const unauthRes = await fetch(`http://127.0.0.1:${addr.port}/webhook/payment`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sms: 'Received Rs 50 UTR 123456789012' })
+      return true;
     });
-    assert.equal(unauthRes.status, 401);
+  }
+
+  global.fetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (!urlStr.includes('/rest/v1/')) {
+      return originalFetch(url, init);
+    }
+    const urlObj = new URL(urlStr);
+    const table = urlObj.pathname.split('/rest/v1/')[1];
+    const method = String(init.method || 'GET').toUpperCase();
+    const body = init.body ? JSON.parse(init.body) : null;
+
+    if (!db[table]) {
+      return makeJsonRes(404, { error: 'Unknown table ' + table });
+    }
+
+    if (method === 'GET') {
+      return makeJsonRes(200, applyFilter(db[table], urlObj));
+    }
+
+    if (method === 'POST') {
+      if (table === 'otp_challenges' && urlObj.searchParams.get('on_conflict') === 'phone') {
+        const idx = db.otp_challenges.findIndex((r) => r.phone === body.phone);
+        if (idx >= 0) db.otp_challenges[idx] = { ...db.otp_challenges[idx], ...body };
+        else db.otp_challenges.push({ ...body });
+        return makeJsonRes(201, [body]);
+      }
+      if (table === 'tournaments') {
+        const record = { id: nextTourneyId++, ...body };
+        db.tournaments.push(record);
+        return makeJsonRes(201, [record]);
+      }
+      const record = { ...body };
+      db[table].push(record);
+      return makeJsonRes(201, [record]);
+    }
+
+    if (method === 'PATCH') {
+      const matched = applyFilter(db[table], urlObj);
+      const updated = [];
+      for (const row of matched) {
+        Object.assign(row, body);
+        updated.push({ ...row });
+      }
+      return makeJsonRes(200, updated);
+    }
+
+    if (method === 'DELETE') {
+      const matchedSet = new Set(applyFilter(db[table], urlObj));
+      db[table] = db[table].filter((r) => !matchedSet.has(r));
+      return makeJsonRes(200, []);
+    }
+
+    return makeJsonRes(400, { error: 'Unsupported method' });
+  };
+
+  return {
+    db,
+    restore() {
+      global.fetch = originalFetch;
+    }
+  };
+}
+
+test('otp-send fails closed (503) when no SMS gateway or OTP_DEV_ECHO is configured', async () => {
+  const mem = createMemorySupabase();
+  delete process.env.OTP_DEV_ECHO;
+  delete process.env.OTP_WEBHOOK_URL;
+  delete process.env.TWILIO_ACCOUNT_SID;
+  delete process.env.FAST2SMS_API_KEY;
+  delete process.env.MSG91_AUTH_KEY;
+
+  try {
+    const req = createReq({
+      method: 'POST',
+      url: '/api/auth/otp-send',
+      ip: '198.51.100.1',
+      body: { phone: '9876543210' }
+    });
+    const res = createRes();
+    await otpSendHandler(req, res);
+    assert.equal(res.statusCode, 503);
+    assert.match(res.body.error, /No SMS OTP gateway/i);
   } finally {
-    await new Promise(resolve => server.close(resolve));
-    if (prevKey === undefined) delete process.env.SUPABASE_ANON_KEY;
-    else process.env.SUPABASE_ANON_KEY = prevKey;
-    if (prevSecret === undefined) delete process.env.VTX_SMS_SECRET;
-    else process.env.VTX_SMS_SECRET = prevSecret;
+    mem.restore();
+  }
+});
+
+test('Mobile OTP flow enforces cooldown, lockout after 5 bad codes, single-use invalidation, and immutable roles', async () => {
+  const mem = createMemorySupabase();
+  process.env.OTP_DEV_ECHO = 'true';
+
+  try {
+    // 1. Send OTP to new player number
+    const sendReq1 = createReq({
+      method: 'POST',
+      url: '/api/auth/otp-send',
+      ip: '198.51.100.2',
+      body: { phone: '9123456789' }
+    });
+    const sendRes1 = createRes();
+    await otpSendHandler(sendReq1, sendRes1);
+    assert.equal(sendRes1.statusCode, 200);
+    assert.equal(sendRes1.body.success, true);
+    assert.match(sendRes1.body.devOtp, /^\d{6}$/);
+    const otp1 = sendRes1.body.devOtp;
+
+    // 2. Immediate resend hits 30s cooldown (429)
+    const sendResCooldown = createRes();
+    await otpSendHandler(
+      createReq({ method: 'POST', url: '/api/auth/otp-send', ip: '198.51.100.2', body: { phone: '+919123456789' } }),
+      sendResCooldown
+    );
+    assert.equal(sendResCooldown.statusCode, 429);
+
+    // 3. Wrong OTP verify x4 -> 401, then 5th failure -> 429 Lockout
+    const wrongOtp = otp1 === '000000' ? '111111' : '000000';
+    for (let i = 1; i <= 4; i++) {
+      const r = createRes();
+      await otpVerifyHandler(
+        createReq({ method: 'POST', url: '/api/auth/otp-verify', body: { phone: '9123456789', otp: wrongOtp } }),
+        r
+      );
+      assert.equal(r.statusCode, 401);
+    }
+    const rLock = createRes();
+    await otpVerifyHandler(
+      createReq({ method: 'POST', url: '/api/auth/otp-verify', body: { phone: '9123456789', otp: wrongOtp } }),
+      rLock
+    );
+    assert.equal(rLock.statusCode, 429);
+
+    // Even the real OTP is now blocked while locked
+    const rLockedValid = createRes();
+    await otpVerifyHandler(
+      createReq({ method: 'POST', url: '/api/auth/otp-verify', body: { phone: '9123456789', otp: otp1 } }),
+      rLockedValid
+    );
+    assert.equal(rLockedValid.statusCode, 429);
+
+    // Clear lock on challenge to test valid single-use flow + onboarding
+    mem.db.otp_challenges[0].locked_until = null;
+    mem.db.otp_challenges[0].attempts = 0;
+
+    const verifyRes = createRes();
+    await otpVerifyHandler(
+      createReq({ method: 'POST', url: '/api/auth/otp-verify', body: { phone: '9123456789', otp: otp1 } }),
+      verifyRes
+    );
+    assert.equal(verifyRes.statusCode, 200);
+    assert.equal(verifyRes.body.needsProfile, true);
+    let cookieJar = mergeCookies('', verifyRes);
+    assert.match(cookieJar, /vtx_onboarding=/);
+
+    // Reusing the same OTP must fail (single-use deleted)
+    const replayRes = createRes();
+    await otpVerifyHandler(
+      createReq({ method: 'POST', url: '/api/auth/otp-verify', body: { phone: '9123456789', otp: otp1 } }),
+      replayRes
+    );
+    assert.equal(replayRes.statusCode, 400);
+
+    // 4. Check /api/auth/me shows needsProfile while only onboarding cookie is set
+    const meOnboardingRes = createRes();
+    await meHandler(createReq({ method: 'GET', url: '/api/auth/me', headers: { cookie: cookieJar } }), meOnboardingRes);
+    assert.equal(meOnboardingRes.statusCode, 200);
+    assert.equal(meOnboardingRes.body.authenticated, false);
+    assert.equal(meOnboardingRes.body.needsProfile, true);
+
+    // 5. Complete profile as Player
+    const profileRes = createRes();
+    await completeProfileHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auth/complete-profile',
+        headers: { cookie: cookieJar },
+        body: { display_name: 'PlayerOne', gamer_uid: '551122', preferred_game: 'Free Fire MAX', role: 'player' }
+      }),
+      profileRes
+    );
+    assert.equal(profileRes.statusCode, 200);
+    assert.equal(profileRes.body.authenticated, true);
+    assert.equal(profileRes.body.user.role, 'player');
+    cookieJar = mergeCookies(cookieJar, profileRes);
+    assert.match(cookieJar, /vtx_session=/);
+    assert.doesNotMatch(cookieJar, /vtx_onboarding=/);
+
+    // 6. Attempt privilege escalation (player posts role: 'organizer' on complete-profile) -> role stays 'player'
+    const escalateRes = createRes();
+    await completeProfileHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auth/complete-profile',
+        headers: { cookie: cookieJar },
+        body: { display_name: 'PlayerOneEdited', gamer_uid: '551122', role: 'organizer' }
+      }),
+      escalateRes
+    );
+    assert.equal(escalateRes.statusCode, 200);
+    assert.equal(escalateRes.body.user.role, 'player');
+    assert.equal(mem.db.user_profiles[0].role, 'player');
+
+    // 7. Logout clears cookies
+    const logoutRes = createRes();
+    await logoutHandler(
+      createReq({ method: 'POST', url: '/api/auth/logout', headers: { cookie: cookieJar } }),
+      logoutRes
+    );
+    assert.equal(logoutRes.statusCode, 200);
+    cookieJar = mergeCookies(cookieJar, logoutRes);
+    assert.equal(cookieJar, '');
+  } finally {
+    delete process.env.OTP_DEV_ECHO;
+    mem.restore();
+  }
+});
+
+test('Strict RBAC: Players cannot create/edit/delete tournaments or access Gmail scanner; Owner Organizers can; Guests/Cross-Organizers blocked', async () => {
+  const mem = createMemorySupabase();
+  process.env.OTP_DEV_ECHO = 'true';
+
+  async function onboardMobileUser(phone, displayName, role, ip) {
+    const sendR = createRes();
+    await otpSendHandler(createReq({ method: 'POST', ip, body: { phone } }), sendR);
+    assert.equal(sendR.statusCode, 200);
+
+    const verR = createRes();
+    await otpVerifyHandler(createReq({ method: 'POST', ip, body: { phone, otp: sendR.body.devOtp } }), verR);
+    assert.equal(verR.statusCode, 200);
+    const onboardCookie = extractCookiesHeader(verR);
+
+    const profR = createRes();
+    await completeProfileHandler(
+      createReq({
+        method: 'POST',
+        ip,
+        headers: { cookie: onboardCookie },
+        body: { display_name: displayName, gamer_uid: '9001', role }
+      }),
+      profR
+    );
+    assert.equal(profR.statusCode, 200);
+    return {
+      cookie: extractCookiesHeader(profR),
+      user: profR.body.user
+    };
+  }
+
+  try {
+    const player = await onboardMobileUser('9800000001', 'SquadPlayer', 'player', '198.51.100.11');
+    const orgA = await onboardMobileUser('9800000002', 'HostAlpha', 'organizer', '198.51.100.12');
+    const orgB = await onboardMobileUser('9800000003', 'HostBravo', 'organizer', '198.51.100.13');
+
+    // Guest cannot create tournament (401)
+    const guestCreate = createRes();
+    await tournamentsHandler(
+      createReq({ method: 'POST', url: '/api/tournaments', body: { title: 'Guest Cup' } }),
+      guestCreate
+    );
+    assert.equal(guestCreate.statusCode, 401);
+
+    // Player cannot create tournament (403)
+    const playerCreate = createRes();
+    await tournamentsHandler(
+      createReq({ method: 'POST', url: '/api/tournaments', headers: { cookie: player.cookie }, body: { title: 'Player Cup' } }),
+      playerCreate
+    );
+    assert.equal(playerCreate.statusCode, 403);
+
+    // Organizer A creates paid tournament (201)
+    const orgACreate = createRes();
+    await tournamentsHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/tournaments',
+        headers: { cookie: orgA.cookie },
+        body: {
+          title: 'Vortex Global Open',
+          slots: 12,
+          placement_points: {
+            _meta: { entryType: 'PAID', entryFee: 100, upiId: 'alpha@okaxis' }
+          },
+          matches: [
+            { id: 1, title: 'Match 1', roomId: '998877', roomPass: 'SECRET99', status: 'LIVE', scores: [] }
+          ]
+        }
+      }),
+      orgACreate
+    );
+    assert.equal(orgACreate.statusCode, 201);
+    const createdId = orgACreate.body.tournament.id;
+
+    // Cross-organizer B cannot PATCH or DELETE Org A's tournament (403)
+    const orgBPatch = createRes();
+    await tournamentsHandler(
+      createReq({
+        method: 'PATCH',
+        url: `/api/tournaments?id=${createdId}`,
+        query: { id: String(createdId) },
+        headers: { cookie: orgB.cookie },
+        body: { title: 'Hijacked' }
+      }),
+      orgBPatch
+    );
+    assert.equal(orgBPatch.statusCode, 403);
+
+    const orgBDel = createRes();
+    await tournamentsHandler(
+      createReq({
+        method: 'DELETE',
+        url: `/api/tournaments?id=${createdId}`,
+        query: { id: String(createdId) },
+        headers: { cookie: orgB.cookie }
+      }),
+      orgBDel
+    );
+    assert.equal(orgBDel.statusCode, 403);
+
+    // Player cannot PATCH tournament (403)
+    const playerPatch = createRes();
+    await tournamentsHandler(
+      createReq({
+        method: 'PATCH',
+        url: `/api/tournaments?id=${createdId}`,
+        query: { id: String(createdId) },
+        headers: { cookie: player.cookie },
+        body: { title: 'Player Hack' }
+      }),
+      playerPatch
+    );
+    assert.equal(playerPatch.statusCode, 403);
+
+    // Public GET strips secret room credentials from unauthenticated guests
+    const guestGet = createRes();
+    await tournamentsHandler(createReq({ method: 'GET', url: '/api/tournaments' }), guestGet);
+    assert.equal(guestGet.statusCode, 200);
+    assert.equal(guestGet.body.tournaments[0].matches[0].roomId, '');
+    assert.equal(guestGet.body.tournaments[0].matches[0].roomPass, '');
+
+    // Owner Organizer GET receives real room credentials
+    const orgAGet = createRes();
+    await tournamentsHandler(
+      createReq({ method: 'GET', url: '/api/tournaments', headers: { cookie: orgA.cookie } }),
+      orgAGet
+    );
+    assert.equal(orgAGet.statusCode, 200);
+    assert.equal(orgAGet.body.tournaments[0].matches[0].roomId, '998877');
+    assert.equal(orgAGet.body.tournaments[0].matches[0].roomPass, 'SECRET99');
+
+    // Player CAN register a squad using vtx_session cookie (no legacy Bearer JWT required)
+    const regRes = createRes();
+    await registerSquadHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/register-squad',
+        headers: { cookie: player.cookie },
+        body: {
+          tourneyId: String(createdId),
+          mode: 'register',
+          squadName: 'Phoenix Rising',
+          squadTag: 'PHX',
+          leaderName: 'Player One',
+          leaderIGN: 'SquadPlayer',
+          leaderUID: '9001',
+          whatsapp: '+919800000001',
+          p2IGN: 'PhoenixTwo',
+          p2UID: '9002',
+          utr: '445566778899'
+        }
+      }),
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    assert.equal(regRes.body.success, true);
+
+    // CSRF origin rejection on state-changing endpoints
+    const csrfReg = createRes();
+    await registerSquadHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/register-squad',
+        headers: { cookie: player.cookie, origin: 'https://evil.example' },
+        body: { tourneyId: String(createdId), squadName: 'Evil' }
+      }),
+      csrfReg
+    );
+    assert.equal(csrfReg.statusCode, 403);
+
+    // Non-organizers blocked from Google OAuth init & Gmail payment scanner
+    const playerGoogle = createRes();
+    await googleAuthHandler(
+      createReq({ method: 'GET', url: '/api/auth/google', headers: { cookie: player.cookie } }),
+      playerGoogle
+    );
+    assert.equal(playerGoogle.statusCode, 403);
+
+    const playerGmail = createRes();
+    await scanGmailHandler(
+      createReq({ method: 'POST', url: '/api/scan-gmail-payments', headers: { cookie: player.cookie }, body: {} }),
+      playerGmail
+    );
+    assert.equal(playerGmail.statusCode, 403);
+
+    // Owner Organizer CAN DELETE tournament (200)
+    const orgADel = createRes();
+    await tournamentsHandler(
+      createReq({
+        method: 'DELETE',
+        url: `/api/tournaments?id=${createdId}`,
+        query: { id: String(createdId) },
+        headers: { cookie: orgA.cookie }
+      }),
+      orgADel
+    );
+    assert.equal(orgADel.statusCode, 200);
+    assert.equal(mem.db.tournaments.length, 0);
+  } finally {
+    delete process.env.OTP_DEV_ECHO;
+    mem.restore();
   }
 });

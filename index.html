@@ -4,46 +4,82 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-  <meta name="theme-color" content="#07080d">
+  <meta name="theme-color" content="#080a0f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Vortex Esports - Tournament Management & Automated Payment Verification Platform</title>
+  <title>Vortex Esports — Competitive Tournament Operating System</title>
   <meta name="application-name" content="Vortex Esports">
-  <meta name="description" content="Vortex Esports is a competitive tournament management platform providing custom room scheduling, live point tables, player roster auditing, and automated UPI payment verification.">
+  <meta name="description" content="Global esports tournament management platform featuring Mobile OTP security, role-verified organizers, custom room scheduling, live standings, and automated UPI verification.">
   <meta name="google-site-verification" content="-AaPT_Rpme_oeiIK_Z0NVczTp_uzYjPL7WzuTZZ1sJg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Outfit:wght@400;500;600;700;800;900&family=Rajdhani:wght@600;700;800&family=Space+Grotesk:wght@500;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800;900&family=Rajdhani:wght@600;700;800&family=Space+Grotesk:wght@500;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 
 <body>
   <header class="anime-header" id="main-navbar">
     <div class="nav-container">
-      <div class="brand-logo" id="btn-nav-brand">
-        <span class="logo-slash">//</span>
+      <div class="brand-logo" id="btn-nav-brand" role="button" tabindex="0" aria-label="Vortex Esports Home">
+        <span class="logo-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+        </span>
         <span class="logo-text">VORTEX ESPORTS</span>
+        <span class="logo-badge">PRO OS</span>
       </div>
-      
+
       <!-- DESKTOP NAVIGATION TABS -->
-      <nav class="main-nav desktop-only-nav">
-        <button class="nav-link active" id="nav-landing"><span class="nav-icon">🏠</span> HOME</button>
-        <button class="nav-link" id="nav-create"><span class="nav-icon">➕</span> CREATE</button>
-        <button class="nav-link" id="nav-manage"><span class="nav-icon">🏆</span> MANAGE</button>
+      <nav class="main-nav desktop-only-nav" aria-label="Primary Navigation">
+        <button class="nav-link active" id="nav-landing">
+          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          ARENAS
+        </button>
+        <button class="nav-link" id="nav-create">
+          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+          CREATE
+        </button>
+        <button class="nav-link" id="nav-manage">
+          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+          TOURNAMENTS
+        </button>
       </nav>
 
-      <!-- NAVBAR ACTIONS -->
+      <!-- NAVBAR STATUS & AUTH ACTIONS -->
       <div class="nav-actions">
-        <span class="db-sync-badge connecting" id="db-sync-status" title="Supabase Realtime Cloud Sync">⚡ CONNECTING...</span>
-        <button class="theme-toggle-btn desktop-only" id="btn-theme-toggle" title="Toggle Light/Dark Theme">🖋️</button>
-        <button class="btn-auth-pill" id="btn-open-auth">🔑 SIGN IN</button>
+        <span class="db-sync-badge connecting" id="db-sync-status" title="Cloud Sync Status">
+          <span class="status-dot"></span>
+          <span class="sync-label">CONNECTING</span>
+        </span>
+
+        <!-- GUEST / VISITOR STATUS BADGE -->
+        <span class="user-role-pill guest desktop-only" id="header-guest-status" title="Sign in via Mobile OTP to verify your Player or Organizer role">
+          <span class="role-dot"></span>
+          <span>GUEST</span>
+        </span>
+
+        <button class="theme-toggle-btn desktop-only" id="btn-theme-toggle" title="Switch Light / Dark Surface">LIGHT</button>
+
+        <button class="btn-auth-pill" id="btn-open-auth">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          MOBILE OTP SIGN IN
+        </button>
+
         <div class="user-profile-badge" id="user-profile-badge" style="display:none;">
-          <span class="avatar-dot">●</span>
-          <span class="user-name" id="display-user-name">Kiryu_FF</span>
-          <button class="btn-logout" id="btn-logout-act">✕</button>
+          <button type="button" class="user-profile-trigger" id="btn-open-profile-modal" title="View Account Status & Profile">
+            <span class="user-avatar-initial" id="display-user-initial">V</span>
+            <span class="user-identity-meta">
+              <span class="user-name" id="display-user-name">User</span>
+              <span class="user-status-line" id="display-user-status-line">Verified Mobile</span>
+            </span>
+            <span class="user-role-pill player" id="display-user-role-badge">PLAYER</span>
+          </button>
+          <button class="btn-logout" id="btn-logout-act" title="Sign Out" aria-label="Sign Out">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
         </div>
-        
+
         <!-- MOBILE HAMBURGER TOGGLE -->
         <button class="btn-mobile-toggle mobile-only" id="btn-mobile-menu-toggle" aria-label="Toggle Mobile Menu">
           <span class="hamburger-bar"></span>
@@ -56,63 +92,63 @@
     <!-- MOBILE DROPDOWN DRAWER -->
     <div class="mobile-nav-drawer" id="mobile-nav-drawer">
       <div class="mobile-drawer-inner">
+        <div class="mobile-account-banner" id="mob-account-status-card">
+          <div class="mob-acc-info">
+            <strong id="mob-user-name">Guest Visitor</strong>
+            <small id="mob-user-status-sub">Sign in with Mobile OTP to participate or host</small>
+          </div>
+          <span class="user-role-pill guest" id="mob-user-role-badge">GUEST</span>
+        </div>
+
         <div class="mobile-drawer-links">
           <button class="mobile-drawer-link active" id="mob-nav-landing">
-            <span class="mob-icon">🏠</span>
+            <span class="mob-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            </span>
             <div class="mob-text">
-              <strong>HOME ARENA</strong>
-              <small>Featured tournaments & news</small>
+              <strong>ARENA DIRECTORY</strong>
+              <small>Browse active esports tournaments</small>
             </div>
-            <span class="mob-arrow">➔</span>
+            <span class="mob-arrow">→</span>
           </button>
           <button class="mobile-drawer-link" id="mob-nav-create">
-            <span class="mob-icon">➕</span>
+            <span class="mob-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+            </span>
             <div class="mob-text">
               <strong>CREATE TOURNAMENT</strong>
-              <small>Custom brackets, maps & slots</small>
+              <small>Organizer brackets, pools & rules</small>
             </div>
-            <span class="mob-arrow">➔</span>
+            <span class="mob-arrow">→</span>
           </button>
           <button class="mobile-drawer-link" id="mob-nav-manage">
-            <span class="mob-icon">🏆</span>
+            <span class="mob-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+            </span>
             <div class="mob-text">
-              <strong>MANAGE TOURNAMENTS</strong>
-              <small>Organizer dashboard & live points</small>
+              <strong>TOURNAMENTS & STANDINGS</strong>
+              <small>Live lobbies, teams & leaderboards</small>
             </div>
-            <span class="mob-arrow">➔</span>
+            <span class="mob-arrow">→</span>
           </button>
         </div>
         <div class="mobile-drawer-footer">
           <button class="btn-secondary-sm" id="mob-btn-theme-toggle" style="width:100%; justify-content:center; padding:10px;">
-            🖋️ TOGGLE THEME
+            SWITCH TO LIGHT THEME
           </button>
         </div>
       </div>
     </div>
   </header>
-  <main class="app-viewport">
-    <section class="view-section active" id="view-landing">
-      <!-- LIVE RUNNING MARQUEE TICKER -->
-      <div class="official-ticker-strip">
-        <div class="ticker-content">
-          <span class="ticker-item"><span class="ticker-dot">●</span> 2026 OFFICIAL TOURNAMENT CIRCUIT</span>
-          <span class="ticker-item">⚡ 0-SECOND NPCI 1-CLICK PAY & AUTO-LOCK</span>
-          <span class="ticker-item">🏆 REALTIME KILL & PLACEMENT POINT RE-CALCULATOR</span>
-          <span class="ticker-item">🎮 FREE FIRE MAX & BGMI CUSTOM ARENAS</span>
-          <span class="ticker-item">🛡️ ENCRYPTED SUPABASE REALTIME CLOUD SYNC</span>
-          <span class="ticker-item"><span class="ticker-dot">●</span> 2026 OFFICIAL TOURNAMENT CIRCUIT</span>
-          <span class="ticker-item">⚡ 0-SECOND NPCI 1-CLICK PAY & AUTO-LOCK</span>
-          <span class="ticker-item">🏆 REALTIME KILL & PLACEMENT POINT RE-CALCULATOR</span>
-          <span class="ticker-item">🎮 FREE FIRE MAX & BGMI CUSTOM ARENAS</span>
-        </div>
-      </div>
 
+  <main class="app-viewport">
+    <!-- ==================== LANDING VIEW ==================== -->
+    <section class="view-section active" id="view-landing">
       <div class="hero-official-container">
-        <!-- LEFT COLUMN: HIGH IMPACT TYPOGRAPHY & ACTIONS -->
         <div class="hero-left-col">
           <div class="hero-pill-badge">
             <span class="badge-live-radar"></span>
-            <span class="badge-text">VORTEX ESPORTS PLATFORM</span>
+            <span class="badge-text">GLOBAL ESPORTS COMPETITION ENGINE</span>
           </div>
           <h1 class="hero-headline-modern">
             COMPETE.<br>
@@ -120,125 +156,134 @@
             DOMINATE.
           </h1>
           <p class="hero-desc-modern">
-            The next-generation competitive operating system for Free Fire & BGMI. Create custom tournaments, automate 1-click entry fee audits, manage squads, and publish official 1080p standings in seconds.
+            Built for serious organizers and competitive squads. Verified Mobile OTP access, strict role isolation, automated UPI UTR payment auditing, real-time point recalculation, and broadcast-ready standings.
           </p>
 
-          <!-- HERO ACTION CARDS -->
           <div class="hero-action-buttons-group">
             <button class="btn-hero-primary" id="card-act-create">
-              <span class="btn-hero-icon">➕</span>
+              <span class="btn-hero-icon" id="hero-primary-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+              </span>
               <div class="btn-hero-text">
-                <strong>CREATE TOURNAMENT</strong>
-                <small>Format, rules, maps & slots</small>
+                <strong id="hero-primary-title">CREATE TOURNAMENT</strong>
+                <small id="hero-primary-sub">Launch brackets, pools & custom scoring</small>
               </div>
-              <span class="btn-hero-arrow">➔</span>
+              <span class="btn-hero-arrow">→</span>
             </button>
             <button class="btn-hero-secondary" id="card-act-manage">
-              <span class="btn-hero-icon">⚙️</span>
+              <span class="btn-hero-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+              </span>
               <div class="btn-hero-text">
-                <strong>MANAGE ARENAS</strong>
-                <small>Organizer workspace & scores</small>
+                <strong id="hero-secondary-title">BROWSE ARENAS</strong>
+                <small id="hero-secondary-sub">Live lobbies, squads & leaderboards</small>
               </div>
-              <span class="btn-hero-arrow">➔</span>
+              <span class="btn-hero-arrow">→</span>
             </button>
           </div>
 
-          <!-- QUICK STATS BAR -->
           <div class="hero-stats-strip">
             <div class="stat-pill">
-              <span class="stat-val">₹50K+</span>
-              <span class="stat-lbl">Prize Pools</span>
+              <span class="stat-val" id="hero-stat-arenas">0</span>
+              <span class="stat-lbl">Active Arenas</span>
             </div>
             <div class="stat-pill">
-              <span class="stat-val">100%</span>
-              <span class="stat-lbl">Automated UPI</span>
+              <span class="stat-val" id="hero-stat-squads">0</span>
+              <span class="stat-lbl">Registered Squads</span>
             </div>
             <div class="stat-pill">
-              <span class="stat-val">0s</span>
-              <span class="stat-lbl">Slot Locking</span>
+              <span class="stat-val">HMAC-256</span>
+              <span class="stat-lbl">OTP & Session Security</span>
             </div>
           </div>
         </div>
 
-        <!-- RIGHT COLUMN: 3D FLOATING HERO CHARACTER & 120FPS PHYSICS STAGE -->
         <div class="hero-right-col" id="hero-3d-stage">
-          <div class="hero-3d-wrapper" id="hero-3d-wrapper">
-            <canvas id="hero-particles-canvas" class="hero-particles-canvas"></canvas>
-            <div class="hero-glow-backdrop" id="hero-glow-backdrop"></div>
-            <img src="assets/hero-character.png" alt="Vortex 3D Esports Warrior" class="hero-3d-character" id="hero-3d-character">
-            
-            <!-- FLOATING 3D GLASS STATS CHIPS -->
-            <div class="floating-chip chip-top-right" id="chip-top-right">
-              <span class="chip-icon">⚡</span>
+          <div class="hero-showcase-frame">
+            <div class="hero-glow-backdrop"></div>
+            <img src="assets/hero-character.png" alt="Vortex Competitive Operator" class="hero-3d-character">
+            <div class="floating-chip chip-top-right">
+              <span class="chip-dot cyan"></span>
               <div>
-                <strong>1-Click Auto-Verify</strong>
-                <small>NPCI Dynamic Ref Match</small>
+                <strong>Verified OTP Access</strong>
+                <small>Role-Enforced Sessions</small>
               </div>
             </div>
-
-            <div class="floating-chip chip-bottom-left" id="chip-bottom-left">
-              <span class="chip-icon">🏆</span>
+            <div class="floating-chip chip-bottom-left">
+              <span class="chip-dot gold"></span>
               <div>
-                <strong>Live Point Tables</strong>
-                <small>Auto Placement & Kills</small>
+                <strong>Auto UTR Reconciliation</strong>
+                <small>NPCI & Bank Alert Match</small>
               </div>
             </div>
-
-            <div class="floating-chip chip-bottom-right" id="chip-bottom-right">
-              <span class="chip-icon">🛡️</span>
+            <div class="floating-chip chip-bottom-right">
+              <span class="chip-dot emerald"></span>
               <div>
-                <strong>Anti-Cheat Roster</strong>
-                <small>IGN & UID Auditing</small>
+                <strong>Instant Standings</strong>
+                <small>1080p Broadcast Graphics</small>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- ABOUT VORTEX ESPORTS & PLATFORM PURPOSE (REQUIRED FOR GOOGLE VERIFICATION) -->
-      <div class="section-block" style="background:#10101c; border:1px solid #28283c; border-radius:12px; padding:24px; margin-bottom:30px;">
-        <h2 style="font-size:18px; color:#00f0ff; margin-bottom:8px; font-family:'Rajdhani', sans-serif; font-weight:700; letter-spacing:0.5px;">ABOUT VORTEX ESPORTS PLATFORM</h2>
-        <p style="font-size:13px; color:#cbd5e1; line-height:1.6; margin-bottom:14px;">
-          <strong>Vortex Esports</strong> is an all-in-one tournament organization platform designed for Free Fire, BGMI, and competitive esports organizers. Our platform streamlines squad roster registrations, slot allocation, live match point calculations, automated payment confirmation via 12-digit UPI UTR auditing, and high-resolution standings graphic exports.
-        </p>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; font-size:12px; color:#94a3b8;">
-          <div style="background:#090910; padding:10px 14px; border-radius:6px; border:1px solid #1e1e30;">
-            <strong style="color:#ffd700;">⚡ Automated Verification:</strong> Real-time entry fee auditing & squad lock.
-          </div>
-          <div style="background:#090910; padding:10px 14px; border-radius:6px; border:1px solid #1e1e30;">
-            <strong style="color:#00f0ff;">📊 Live Points Calculator:</strong> Instant kill & placement point recalculation.
-          </div>
-          <div style="background:#090910; padding:10px 14px; border-radius:6px; border:1px solid #1e1e30;">
-            <strong style="color:#34d399;">🛡️ Cloud Data Protection:</strong> Secure PostgreSQL database with encrypted sync.
-          </div>
-        </div>
-      </div>
-
+      <!-- TOURNAMENT EXPLORER & FILTERS -->
       <div class="section-block">
         <div class="section-header-row">
-          <h2 class="section-title">FEATURED ACTIVE ARENAS</h2>
-          <button class="btn-link-action" id="btn-landing-view-all">VIEW ALL IN MANAGER ➔</button>
+          <div>
+            <h2 class="section-title">FEATURED ACTIVE ARENAS</h2>
+            <p class="section-sub">Filter live competitions by entry type, status, game, or map rotation.</p>
+          </div>
+          <button class="btn-link-action" id="btn-landing-view-all">ALL TOURNAMENTS →</button>
         </div>
-        <div class="tourney-cards-grid" id="landing-tourney-grid">
+
+        <div class="arena-explorer-bar" id="landing-explorer-bar">
+          <div class="explorer-search-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" class="explorer-search-input" id="arena-search-input" placeholder="Search tournaments, games (Free Fire, BGMI), or maps...">
+          </div>
+          <div class="explorer-filter-pills" id="arena-filter-pills">
+            <button type="button" class="filter-pill active" data-arena-filter="all">All</button>
+            <button type="button" class="filter-pill" data-arena-filter="live">Live</button>
+            <button type="button" class="filter-pill" data-arena-filter="free">Free Entry</button>
+            <button type="button" class="filter-pill" data-arena-filter="paid">Paid Entry</button>
+            <button type="button" class="filter-pill" data-arena-filter="mine" id="filter-pill-mine" style="display:none;">Hosted by Me</button>
+          </div>
         </div>
+
+        <div class="tourney-cards-grid" id="landing-tourney-grid"></div>
       </div>
     </section>
+
+    <!-- ==================== CREATE VIEW (ORGANIZER ONLY) ==================== -->
     <section class="view-section" id="view-create">
       <div class="view-header-strip">
-        <button class="btn-back-link" id="btn-back-create-landing">← BACK TO HOME</button>
-        <h1 class="page-title">CREATE NEW TOURNAMENT</h1>
-        <p class="page-sub">Configure your esports tournament format, custom points schema, and participating squads.
-        </p>
+        <div>
+          <button class="btn-back-link" id="btn-back-create-landing">← BACK TO ARENAS</button>
+          <h1 class="page-title">CREATE NEW TOURNAMENT</h1>
+          <p class="page-sub">Configure format, slot limits, entry fee verification, and point schema.</p>
+        </div>
       </div>
-      <div class="create-form-layout">
+
+      <div class="organizer-guard-card" id="create-organizer-guard" style="display:none;">
+        <div class="guard-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <h3>Organizer Account Required</h3>
+        <p id="create-guard-desc">Player accounts can register squads and inspect standings, but only verified Organizer accounts can launch or modify tournaments.</p>
+        <div class="guard-actions">
+          <button class="btn-action-primary" id="btn-guard-back-home">BROWSE TOURNAMENTS</button>
+        </div>
+      </div>
+
+      <div class="create-form-layout" id="create-form-container">
         <div class="form-col-main">
           <div class="form-card">
             <h3 class="card-form-title">1. TOURNAMENT BASICS & MAPS</h3>
             <div class="form-row-2">
               <div class="form-group">
                 <label class="form-label">Tournament Title *</label>
-                <input type="text" class="form-input" id="new-tourney-title"
-                  placeholder="e.g. VORTEX GRANDMASTERS CUP S4">
+                <input type="text" class="form-input" id="new-tourney-title" placeholder="e.g. VORTEX GRANDMASTERS CUP S4">
               </div>
               <div class="form-group">
                 <label class="form-label">Game Name *</label>
@@ -265,54 +310,52 @@
                 <input type="text" class="form-input" id="new-tourney-prize" placeholder="e.g. ₹20,000">
               </div>
             </div>
-            <div class="form-group" style="background:#141422; border:1.5px solid #28283c; border-radius:10px; padding:16px; margin-bottom:18px;">
-              <label class="form-label" style="color:#00f0ff; margin-bottom:8px;">👥 Tournament Squad Slots Limit *</label>
-              <p style="font-size:12px; color:#94a3b8; margin-bottom:12px;">Choose standard game presets or type a custom number. Tournament registration automatically closes when all slots are full.</p>
-              <div class="slot-presets-container" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;" id="create-slot-presets">
-                <button type="button" class="btn-slot-preset active" data-slots="12">🔥 12 Slots (Free Fire)</button>
-                <button type="button" class="btn-slot-preset" data-slots="16">🎮 16 Slots (BGMI / PUBG)</button>
-                <button type="button" class="btn-slot-preset" data-slots="18">⚔️ 18 Slots</button>
-                <button type="button" class="btn-slot-preset" data-slots="20">🏆 20 Slots</button>
-                <button type="button" class="btn-slot-preset" data-slots="24">⚡ 24 Slots</button>
-                <button type="button" class="btn-slot-preset" data-slots="custom">✏️ Custom Slots</button>
+            <div class="form-group slot-config-panel">
+              <label class="form-label">Tournament Squad Slots Limit *</label>
+              <p class="form-hint">Choose standard presets or set a custom slot cap (2–64). Registration closes automatically when full.</p>
+              <div class="slot-presets-container" id="create-slot-presets">
+                <button type="button" class="btn-slot-preset active" data-slots="12">12 Slots (Free Fire)</button>
+                <button type="button" class="btn-slot-preset" data-slots="16">16 Slots (BGMI)</button>
+                <button type="button" class="btn-slot-preset" data-slots="18">18 Slots</button>
+                <button type="button" class="btn-slot-preset" data-slots="20">20 Slots</button>
+                <button type="button" class="btn-slot-preset" data-slots="24">24 Slots</button>
+                <button type="button" class="btn-slot-preset" data-slots="custom">Custom</button>
               </div>
               <div style="display:flex; align-items:center; gap:10px; max-width:320px;">
-                <input type="number" class="form-input" id="new-tourney-slots" value="12" min="2" max="64" placeholder="Enter custom slots (e.g. 12, 16, 20)">
-                <span style="font-size:12px; font-weight:800; color:#cbd5e1; white-space:nowrap;">MAX SQUADS</span>
+                <input type="number" class="form-input" id="new-tourney-slots" value="12" min="2" max="64" placeholder="Enter custom slots (e.g. 12, 16)">
+                <span class="input-unit-tag">MAX SQUADS</span>
               </div>
             </div>
             <div class="form-group">
-              <label class="form-label">Tournament Map Rotation (Select / Type)</label>
-              <input type="text" class="form-input" id="new-tourney-maps" value="Bermuda, Purgatory, Kalahari, Alpine"
-                placeholder="Comma separated maps">
+              <label class="form-label">Tournament Map Rotation</label>
+              <input type="text" class="form-input" id="new-tourney-maps" value="Bermuda, Purgatory, Kalahari, Alpine" placeholder="Comma separated maps">
             </div>
             <div class="form-row-2">
               <div class="form-group">
-                <label class="form-label">💬 WhatsApp Group Link (Optional)</label>
-                <input type="url" class="form-input" id="new-tourney-whatsapp"
-                  placeholder="e.g. https://chat.whatsapp.com/...">
+                <label class="form-label">WhatsApp Group Link (Optional)</label>
+                <input type="url" class="form-input" id="new-tourney-whatsapp" placeholder="https://chat.whatsapp.com/...">
               </div>
               <div class="form-group">
-                <label class="form-label">🎮 Discord Server Link (Optional)</label>
-                <input type="url" class="form-input" id="new-tourney-discord" placeholder="e.g. https://discord.gg/...">
+                <label class="form-label">Discord Server Link (Optional)</label>
+                <input type="url" class="form-input" id="new-tourney-discord" placeholder="https://discord.gg/...">
               </div>
             </div>
             <div class="form-group">
-              <label class="form-label">⏳ Registration & Roster Edit Deadline (Optional)</label>
+              <label class="form-label">Registration & Roster Edit Deadline (Optional)</label>
               <input type="datetime-local" class="form-input" id="new-tourney-deadline">
-              <span style="font-size:11px; color:#94a3b8; display:block; margin-top:4px;">Rosters and squad details can
-                be registered/edited by leaders until this time limit.</span>
+              <span class="form-hint">Captains can register or edit rosters until this cutoff.</span>
             </div>
           </div>
+
           <div class="form-card">
             <h3 class="card-form-title">2. ENTRY FEE & UPI PAYMENT SETTINGS</h3>
-            <p class="card-form-sub">Choose whether this tournament is Free or Paid Entry. For paid tournaments, players pay via UPI QR and submit a 12-digit UTR with VTX-TR code.</p>
+            <p class="card-form-sub">Configure Free or Paid Entry. Paid arenas generate dynamic UPI QR codes & unique VTX-TR codes with automated 12-digit UTR auditing.</p>
             <div class="form-row-2">
               <div class="form-group">
                 <label class="form-label">Entry Fee Type *</label>
                 <select class="form-select" id="new-tourney-entry-type">
-                  <option value="FREE">🟢 FREE ENTRY (No Fee)</option>
-                  <option value="PAID">💰 PAID ENTRY (UPI Payment Required)</option>
+                  <option value="FREE">FREE ENTRY (No Fee)</option>
+                  <option value="PAID">PAID ENTRY (UPI Verification Required)</option>
                 </select>
               </div>
               <div class="form-group" id="group-entry-fee-amt" style="display:none;">
@@ -320,35 +363,33 @@
                 <input type="number" class="form-input" id="new-tourney-fee" value="50" min="5" max="10000" placeholder="e.g. 50">
               </div>
             </div>
-            <div id="group-paid-upi-details" style="display:none; background:#141422; border:1.5px solid #28283c; border-radius:10px; padding:16px; margin-top:10px;">
+            <div id="group-paid-upi-details" class="slot-config-panel" style="display:none; margin-top:10px;">
               <div class="form-row-2">
                 <div class="form-group">
-                  <label class="form-label">Organizer UPI ID (For Direct Payments) *</label>
-                  <input type="text" class="form-input" id="new-tourney-upi-id" value="" placeholder="e.g. yourname@upi">
+                  <label class="form-label">Organizer UPI ID *</label>
+                  <input type="text" class="form-input" id="new-tourney-upi-id" value="" placeholder="e.g. organizer@okaxis">
                 </div>
                 <div class="form-group">
-                  <label class="form-label">Organizer Display Name (UPI Payee Name)</label>
+                  <label class="form-label">Organizer Display Name (UPI Payee)</label>
                   <input type="text" class="form-input" id="new-tourney-upi-name" value="" placeholder="e.g. Vortex Esports">
                 </div>
               </div>
-              <p style="font-size:12px; color:#94a3b8; margin-top:6px;">
-                💡 <em>System will auto-generate a Dynamic UPI QR Code & 1-Click GPay/PhonePe button with your unique <strong>VTX-TR</strong> transaction code for every squad!</em>
-              </p>
+              <p class="form-hint">Dynamic UPI intents include your locked amount and unique NPCI reference code.</p>
             </div>
           </div>
+
           <div class="form-card">
-            <h3 class="card-form-title">3. CUSTOM POINT SYSTEM RULES</h3>
-            <p class="card-form-sub">Define placement points for each rank and the finishes point multiplier.</p>
+            <h3 class="card-form-title">3. POINT SYSTEM RULES</h3>
+            <p class="card-form-sub">Define placement points per rank and finishes multiplier.</p>
             <div class="form-row-2">
               <div class="form-group">
-                <label class="form-label">Kill Point Multiplier (Pts per Kill)</label>
+                <label class="form-label">Kill Point Multiplier (Pts per Elimination)</label>
                 <input type="number" class="form-input" id="new-pts-kill" value="1" min="0" max="10">
               </div>
               <div class="form-group">
-                <label class="form-label">Point Table Type</label>
+                <label class="form-label">Point Table Preset</label>
                 <select class="form-select" id="new-pts-type">
-                  <option value="Official Esports (12-9-8-7-6-5-4-3-2-1)">Official Free Fire Esports
-                    (12-9-8-7-6-5-4-3-2-1)</option>
+                  <option value="Official Esports (12-9-8-7-6-5-4-3-2-1)">Official Free Fire Esports (12-9-8-7-6-5-4-3-2-1)</option>
                   <option value="Standard BR (15-12-10-8-6-4-2-1)">Standard BR (15-12-10-8-6-4-2-1)</option>
                   <option value="Kill Heavy (10-6-5-4-3-2-1 + 2x Kills)">Kill Heavy (10-6-5-4-3-2-1 + 2x Kills)</option>
                   <option value="Custom Placement Grid">Custom Placement Grid</option>
@@ -356,177 +397,127 @@
               </div>
             </div>
             <div class="placement-points-grid" id="new-custom-pts-grid">
-              <div class="pt-box">
-                <span class="pt-lbl">#1 (Booyah)</span>
-                <input type="number" class="pt-input" id="pt-rank-1" value="12">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#2 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-2" value="9">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#3 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-3" value="8">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#4 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-4" value="7">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#5 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-5" value="6">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#6 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-6" value="5">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#7 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-7" value="4">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#8 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-8" value="3">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#9 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-9" value="2">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#10 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-10" value="1">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#11 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-11" value="0">
-              </div>
-              <div class="pt-box">
-                <span class="pt-lbl">#12 Place</span>
-                <input type="number" class="pt-input" id="pt-rank-12" value="0">
-              </div>
+              <div class="pt-box"><span class="pt-lbl">#1 (Booyah)</span><input type="number" class="pt-input" id="pt-rank-1" value="12"></div>
+              <div class="pt-box"><span class="pt-lbl">#2 Place</span><input type="number" class="pt-input" id="pt-rank-2" value="9"></div>
+              <div class="pt-box"><span class="pt-lbl">#3 Place</span><input type="number" class="pt-input" id="pt-rank-3" value="8"></div>
+              <div class="pt-box"><span class="pt-lbl">#4 Place</span><input type="number" class="pt-input" id="pt-rank-4" value="7"></div>
+              <div class="pt-box"><span class="pt-lbl">#5 Place</span><input type="number" class="pt-input" id="pt-rank-5" value="6"></div>
+              <div class="pt-box"><span class="pt-lbl">#6 Place</span><input type="number" class="pt-input" id="pt-rank-6" value="5"></div>
+              <div class="pt-box"><span class="pt-lbl">#7 Place</span><input type="number" class="pt-input" id="pt-rank-7" value="4"></div>
+              <div class="pt-box"><span class="pt-lbl">#8 Place</span><input type="number" class="pt-input" id="pt-rank-8" value="3"></div>
+              <div class="pt-box"><span class="pt-lbl">#9 Place</span><input type="number" class="pt-input" id="pt-rank-9" value="2"></div>
+              <div class="pt-box"><span class="pt-lbl">#10 Place</span><input type="number" class="pt-input" id="pt-rank-10" value="1"></div>
+              <div class="pt-box"><span class="pt-lbl">#11 Place</span><input type="number" class="pt-input" id="pt-rank-11" value="0"></div>
+              <div class="pt-box"><span class="pt-lbl">#12 Place</span><input type="number" class="pt-input" id="pt-rank-12" value="0"></div>
             </div>
           </div>
+
           <div class="form-card">
             <div class="card-header-flex">
               <div>
-                <h3 class="card-form-title">4. PARTICIPATING SQUADS</h3>
-                <p class="card-form-sub">You can pre-load participating squads or add them later in the Organizer
-                  Workspace.</p>
+                <h3 class="card-form-title">4. INITIAL SEEDED SQUADS (OPTIONAL)</h3>
+                <p class="card-form-sub">Pre-seed invited squads now or let captains self-register after launch.</p>
               </div>
               <button class="btn-secondary-sm" id="btn-add-quick-team">+ ADD INITIAL SQUAD</button>
             </div>
-            <div class="squads-list-box" id="create-squads-preview-list">
-              <div class="squad-item-row">
-                <span class="squad-slot-tag">SLOT 1</span>
-                <span class="squad-name-tag">Shadow Ninjas (Tag: SNE)</span>
-                <span class="squad-roster-summary">Kiryu_FF (UID: 77489210) + 3 Players</span>
-              </div>
-              <div class="squad-item-row">
-                <span class="squad-slot-tag">SLOT 2</span>
-                <span class="squad-name-tag">Aero Esports (Tag: AERO)</span>
-                <span class="squad-roster-summary">Aero_Alpha (UID: 66120101) + 3 Players</span>
-              </div>
-            </div>
+            <div class="squads-list-box" id="create-squads-preview-list"></div>
           </div>
+
           <div class="form-actions-footer">
-            <button class="btn-action-primary" id="btn-submit-create-tourney">🚀 LAUNCH & OPEN TOURNAMENT
-              WORKSPACE</button>
+            <button class="btn-action-primary" id="btn-submit-create-tourney">LAUNCH & OPEN TOURNAMENT WORKSPACE →</button>
           </div>
         </div>
       </div>
     </section>
+
+    <!-- ==================== MANAGE HUB VIEW ==================== -->
     <section class="view-section" id="view-manage">
       <div class="view-header-strip">
         <div>
-          <h1 class="page-title">TOURNAMENT MANAGEMENT HUB</h1>
-          <p class="page-sub">Select any tournament below to open its full organizer operating workspace.</p>
+          <h1 class="page-title" id="manage-page-title">TOURNAMENT DIRECTORY</h1>
+          <p class="page-sub" id="manage-page-sub">Select an arena to inspect live standings, register your squad, or manage organizer operations.</p>
         </div>
-        <button class="btn-action-primary" id="btn-manage-to-create">➕ CREATE NEW TOURNAMENT</button>
+        <button class="btn-action-primary" id="btn-manage-to-create">+ CREATE TOURNAMENT</button>
       </div>
-      <div class="tourney-cards-grid" id="manage-tournaments-grid">
-      </div>
+      <div class="tourney-cards-grid" id="manage-tournaments-grid"></div>
     </section>
+
+    <!-- ==================== TOURNAMENT WORKSPACE VIEW ==================== -->
     <section class="view-section" id="view-workspace">
       <div class="workspace-header-card">
         <div class="ws-top-row">
-          <button class="btn-back-link" id="btn-ws-back-to-manage">← BACK TO ALL TOURNAMENTS</button>
+          <button class="btn-back-link" id="btn-ws-back-to-manage">← BACK TO TOURNAMENTS</button>
           <div class="ws-status-group" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span class="ws-badge-status" id="ws-status-badge">LIVE TOURNAMENT</span>
-            <span class="ws-badge-status" id="ws-deadline-badge"
-              style="display:none; background:#241428; color:#ffde59; border-color:#ffd700;">⏳ Deadline: N/A</span>
-            <button class="btn-secondary-sm" id="ws-btn-share-tourney" style="background:#181828; color:#fff;"
-              title="Share Tournament Link">🔗 SHARE</button>
-            <a href="#" target="_blank" class="ws-social-link-btn" id="ws-btn-whatsapp" style="display:none;"
-              title="Join Official WhatsApp Group">💬 WhatsApp Group</a>
-            <a href="#" target="_blank" class="ws-social-link-btn discord" id="ws-btn-discord" style="display:none;"
-              title="Join Official Discord Server">🎮 Discord Server</a>
-            <button class="btn-action-primary-sm" id="ws-btn-register-squad"
-              style="background:#00f0ff; color:#000; border-color:#000;">📝 REGISTER SQUAD</button>
-            <button class="btn-row-del" id="ws-btn-delete-tourney" style="display:none;"
-              title="Delete this tournament (Owner Only)">🗑️ DELETE</button>
+            <span class="ws-badge-status" id="ws-status-badge">LIVE</span>
+            <span class="ws-badge-status deadline-pill" id="ws-deadline-badge" style="display:none;">Deadline: Open</span>
+            <button class="btn-secondary-sm" id="ws-btn-share-tourney" title="Share Tournament Registration Link">SHARE</button>
+            <a href="#" target="_blank" rel="noopener noreferrer" class="ws-social-link-btn" id="ws-btn-whatsapp" style="display:none;">WhatsApp</a>
+            <a href="#" target="_blank" rel="noopener noreferrer" class="ws-social-link-btn discord" id="ws-btn-discord" style="display:none;">Discord</a>
+            <button class="btn-action-primary-sm" id="ws-btn-register-squad">REGISTER SQUAD</button>
+            <button class="btn-row-del" id="ws-btn-delete-tourney" style="display:none;" title="Delete tournament (Organizer owner only)">DELETE</button>
           </div>
         </div>
-        <div class="ws-registered-banner" id="ws-user-registered-banner"
-          style="display:none; margin-bottom:14px; padding:10px 14px; border-radius:6px; background:#12241e; border:1.5px solid #34d399; font-size:12px; font-weight:800; color:#34d399; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+
+        <div class="ws-registered-banner" id="ws-user-registered-banner" style="display:none;">
           <div>
-            ✅ YOU ARE REGISTERED: <span id="ws-reg-squad-name" style="color:#ffffff;">Squad Name</span> (<span
-              id="ws-reg-slot-num" style="color:#ffd700;">Slot #1</span>) • Leader: <span
-              id="ws-reg-captain-name">Captain</span>
+            REGISTERED SQUAD: <strong id="ws-reg-squad-name">Squad Name</strong> (<span id="ws-reg-slot-num">Slot #1</span>) • Captain: <span id="ws-reg-captain-name">Captain</span>
           </div>
-          <button class="btn-action-primary-sm" id="ws-btn-edit-registered-squad"
-            style="padding:4px 10px; font-size:11px; background:#34d399; color:#000;">✏️ EDIT MY SQUAD ROSTER</button>
+          <button class="btn-action-primary-sm" id="ws-btn-edit-registered-squad">EDIT MY ROSTER</button>
         </div>
-        <div class="ws-permission-banner" id="ws-permission-banner"
-          style="display:none; margin-bottom:14px; padding:8px 14px; border-radius:6px; background:#181824; border:1.5px solid #28283c; font-size:12px; font-weight:800; color:#fbbf24;">
-          🔒 SPECTATOR MODE: You are viewing an official tournament organized by <span
-            id="ws-owner-name">Organizer</span>. Modification tools are reserved for the tournament owner.
+
+        <div class="ws-permission-banner" id="ws-permission-banner" style="display:none;">
+          READ-ONLY VIEW: Organized by <span id="ws-owner-name">Organizer</span>.
         </div>
+
         <div class="ws-title-row">
-          <h1 class="ws-title" id="ws-tourney-title">VORTEX GRANDMASTERS CHAMPIONSHIP</h1>
-          <p class="ws-game-meta" id="ws-game-meta">Free Fire MAX • SQUAD (BR) • Prize: ₹25,000 • Maps: Bermuda,
-            Purgatory, Kalahari, Alpine</p>
+          <h1 class="ws-title" id="ws-tourney-title">VORTEX TOURNAMENT</h1>
+          <p class="ws-game-meta" id="ws-game-meta">Free Fire MAX • SQUAD (BR)</p>
         </div>
+
         <div class="workspace-nav-tabs">
-          <button class="ws-tab active" id="ws-tab-overview">📊 OVERVIEW & STANDINGS</button>
-          <button class="ws-tab" id="ws-tab-payments">💳 PAYMENTS & UTR VERIFY</button>
-          <button class="ws-tab" id="ws-tab-pools">🏊 POOLS & GROUPS</button>
-          <button class="ws-tab" id="ws-tab-teams">🛡️ TEAMS & ROSTERS</button>
-          <button class="ws-tab" id="ws-tab-matches">🎮 MATCHES & ROOMS</button>
-          <button class="ws-tab" id="ws-tab-match-standings">🎯 MATCH-WISE RESULTS</button>
-          <button class="ws-tab" id="ws-tab-overall-standings">🏆 OVERALL STANDINGS & REVERT</button>
-          <button class="ws-tab" id="ws-tab-points-rules">⚙️ POINT RULES</button>
-          <button class="ws-tab" id="ws-tab-exports">📥 EXPORT & REPORTS</button>
+          <button class="ws-tab active" id="ws-tab-overview">OVERVIEW</button>
+          <button class="ws-tab" id="ws-tab-payments">PAYMENTS & UTR</button>
+          <button class="ws-tab" id="ws-tab-pools">POOLS & GROUPS</button>
+          <button class="ws-tab" id="ws-tab-teams">TEAMS & ROSTERS</button>
+          <button class="ws-tab" id="ws-tab-matches">MATCHES & ROOMS</button>
+          <button class="ws-tab" id="ws-tab-match-standings">MATCH SCORES</button>
+          <button class="ws-tab" id="ws-tab-overall-standings">OVERALL STANDINGS</button>
+          <button class="ws-tab" id="ws-tab-points-rules">POINT RULES</button>
+          <button class="ws-tab" id="ws-tab-exports">EXPORTS & POSTERS</button>
         </div>
       </div>
+
       <div class="ws-panel active" id="panel-ws-overview">
         <div class="stats-cards-grid">
           <div class="stat-card">
             <span class="sc-label">REGISTERED SQUADS</span>
-            <span class="sc-val" id="stat-total-teams">6 / 12</span>
+            <span class="sc-val" id="stat-total-teams">0 / 12</span>
           </div>
           <div class="stat-card">
-            <span class="sc-label">MATCHES PLAYED</span>
-            <span class="sc-val" id="stat-matches-played">2 / 3</span>
+            <span class="sc-label">MATCHES COMPLETED</span>
+            <span class="sc-val" id="stat-matches-played">0 / 0</span>
           </div>
           <div class="stat-card">
             <span class="sc-label">PRIZE POOL</span>
-            <span class="sc-val highlight" id="stat-prize-pool">₹25,000</span>
+            <span class="sc-val highlight" id="stat-prize-pool">₹0</span>
           </div>
           <div class="stat-card">
             <span class="sc-label">CURRENT LEADER</span>
             <span class="sc-val" id="stat-table-leader">—</span>
           </div>
         </div>
+
         <div class="quick-actions-bar">
-          <button class="btn-quick-act" id="quick-act-add-team">➕ ADD TEAM</button>
-          <button class="btn-quick-act" id="quick-act-new-match">🎮 SCHEDULE MATCH</button>
-          <button class="btn-quick-act" id="quick-act-edit-points">🎯 EDIT MATCH SCORES</button>
-          <button class="btn-quick-act" id="quick-act-download-csv">📥 EXPORT CSV</button>
+          <button class="btn-quick-act" id="quick-act-add-team">+ ADD SQUAD</button>
+          <button class="btn-quick-act" id="quick-act-new-match">+ SCHEDULE MATCH</button>
+          <button class="btn-quick-act" id="quick-act-edit-points">EDIT SCORES</button>
+          <button class="btn-quick-act" id="quick-act-download-csv">EXPORT CSV</button>
         </div>
+
         <div class="custom-table-wrapper">
           <div class="table-header-strip">
-            <h3 class="table-title">CURRENT TOURNAMENT STANDINGS SNAPSHOT</h3>
-            <button class="btn-link-action" id="link-view-full-overall">VIEW FULL STANDINGS & REVERT ➔</button>
+            <h3 class="table-title">LIVE STANDINGS SNAPSHOT</h3>
+            <button class="btn-link-action" id="link-view-full-overall">FULL STANDINGS →</button>
           </div>
           <table class="anime-table">
             <thead>
@@ -538,79 +529,64 @@
                 <th>KILL PTS</th>
                 <th>PLACE PTS</th>
                 <th>TOTAL PTS</th>
-                <th>ACTIONS</th>
+                <th style="text-align:right;">ACTIONS</th>
               </tr>
             </thead>
-            <tbody id="ws-overview-table-body">
-            </tbody>
+            <tbody id="ws-overview-table-body"></tbody>
           </table>
         </div>
       </div>
+
       <div class="ws-panel" id="panel-ws-payments">
         <div class="section-header-row">
           <div>
-            <h2 class="section-title">💳 PAID ENTRIES & AUTO-UTR VERIFICATION</h2>
-            <p class="section-sub">Zero-setup multi-organizer payment verification: 24/7 Cloud Engine, Bank SMS Bot, & 1-Click Batch Approval.</p>
+            <h2 class="section-title">PAID ENTRIES & UTR AUDITING</h2>
+            <p class="section-sub">Automated NPCI/UTR matching via Bank SMS Webhook, Gmail Credit Scanner, and Organizer Approval.</p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn-action-primary-sm" id="btn-approve-all-pending" style="background:#34d399; color:#000; font-weight:900;" title="Approve all pending registrations at once">⚡ APPROVE ALL PENDING</button>
-            <button class="btn-secondary-sm" id="btn-toggle-sms-bot-settings">🤖 AUTO-BOT SETTINGS</button>
-            <button class="btn-secondary-sm" id="btn-refresh-payments">🔄 REFRESH PAYMENTS</button>
+            <button class="btn-action-primary-sm" id="btn-approve-all-pending">APPROVE ALL PENDING</button>
+            <button class="btn-secondary-sm" id="btn-toggle-sms-bot-settings">AUTO-VERIFY SETTINGS</button>
+            <button class="btn-secondary-sm" id="btn-refresh-payments">REFRESH</button>
           </div>
         </div>
 
-        <!-- AUTO-VERIFY BOT CONTROLS & TESTER CARD -->
-        <div id="sms-bot-controls-card" style="background:#141422; border:1.5px solid #00f0ff; border-radius:10px; padding:16px; margin-bottom:16px; box-shadow:0 4px 20px rgba(0,240,255,0.08);">
+        <div id="sms-bot-controls-card" class="bot-controls-card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
             <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:18px;">🤖</span>
-              <div>
-                <strong style="font-size:14px; color:#ffffff;">MULTI-ORGANIZER AUTO-VERIFICATION SUITE</strong>
-                <span class="badge-tag" id="cloud-bot-status-badge" style="background:#052e16; color:#34d399; border-color:#34d399; font-size:10px; margin-left:8px;">🟢 24/7 CLOUD ACTIVE</span>
-              </div>
+              <strong style="font-size:14px;">MULTI-ORGANIZER AUTO-VERIFICATION ENGINE</strong>
+              <span class="badge-tag live" id="cloud-bot-status-badge">CLOUD ACTIVE</span>
             </div>
             <div style="font-size:12px; color:#94a3b8;">
-              Payee UPI: <strong id="ws-payments-payee-upi" style="color:#ffd700;">Not configured</strong>
+              Payee UPI: <strong id="ws-payments-payee-upi" style="color:#f59e0b;">Not configured</strong>
             </div>
           </div>
 
-          <!-- 1-Click Cloud Connect & Android Webhook Grid -->
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:10px; margin-bottom:14px;">
-            <!-- 1-Click Gmail Connect for 0-App Cloud Auto-Verify -->
-            <div style="background:#0f172a; border:1.5px solid #38bdf8; border-radius:8px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div class="bot-sub-panel">
               <div>
-                <div style="font-size:11px; color:#38bdf8; font-weight:900;">☁️ 1-CLICK CLOUD AUTO-VERIFY (ZERO APP NEEDED):</div>
-                <div id="cloud-connected-email-txt" style="font-size:11px; color:#cbd5e1; margin-top:2px;">Sync Bank & PhonePe credit alerts directly via Cloud</div>
+                <div style="font-size:11px; color:#38bdf8; font-weight:800;">GMAIL CREDIT ALERT SCANNER</div>
+                <div id="cloud-connected-email-txt" style="font-size:11px; color:#cbd5e1; margin-top:2px;">Sync Bank & UPI credit alerts automatically</div>
               </div>
               <div style="display:flex; gap:6px;">
-                <button class="btn-secondary-sm" id="btn-scan-gmail-now" style="font-size:11px; padding:6px 10px; border-color:#38bdf8; color:#38bdf8;" title="Scan recent payment alerts">
-                  🔄 SCAN GMAIL NOW
-                </button>
-                <button class="btn-action-primary-sm" id="btn-cloud-connect-google" style="background:#38bdf8; color:#000; font-weight:900; font-size:11px; padding:6px 10px; white-space:nowrap;">
-                  ⚡ CONNECT GMAIL
-                </button>
+                <button class="btn-secondary-sm" id="btn-scan-gmail-now" style="font-size:11px; padding:6px 10px;">SCAN GMAIL</button>
+                <button class="btn-action-primary-sm" id="btn-cloud-connect-google" style="font-size:11px; padding:6px 10px; white-space:nowrap;">CONNECT GMAIL</button>
               </div>
             </div>
 
-            <!-- Live Webhook for Android Forwarder -->
-            <div style="background:#0c0c14; border:1px solid #28283c; border-radius:6px; padding:8px 12px; display:flex; justify-content:space-between; align-items:center;">
+            <div class="bot-sub-panel dark">
               <div>
-                <div style="font-size:10px; color:#94a3b8; font-weight:800;">LIVE ANDROID WEBHOOK URL (FOR AUTOMATE):</div>
-                <code id="sms-bot-webhook-url" style="font-size:12px; color:#00f0ff; word-break:break-all;">https://domain/api/verify-sms</code>
+                <div style="font-size:10px; color:#94a3b8; font-weight:700;">ANDROID SMS FORWARDER WEBHOOK</div>
+                <code id="sms-bot-webhook-url" style="font-size:12px; color:#22d3ee; word-break:break-all;">https://domain/api/verify-sms</code>
               </div>
-              <button class="btn-secondary-sm" id="btn-copy-webhook-url" style="padding:4px 8px; font-size:10px;" title="Copy Webhook URL">📋 COPY</button>
+              <button class="btn-secondary-sm" id="btn-copy-webhook-url" style="padding:4px 8px; font-size:10px;">COPY</button>
             </div>
           </div>
 
-          <!-- Live Simulator Test Box -->
-          <div style="background:#1e1e30; border:1px dashed #383854; border-radius:8px; padding:12px;">
-            <div style="font-size:11px; font-weight:800; color:#cbd5e1; margin-bottom:6px;">⚡ LIVE PAYMENT ALERT TESTER & AUTO-MATCHER:</div>
+          <div class="bot-tester-box">
+            <div style="font-size:11px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">MANUAL BANK ALERT PARSER TEST</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <input type="text" class="form-input" id="input-test-bank-sms" style="flex:1; min-width:260px; font-size:12px;" placeholder="e.g. Received Rs 50.00 from Player. UPI Ref: 123456789012" value="">
-              <button class="btn-action-primary-sm" id="btn-simulate-sms-verify" style="background:#00f0ff; color:#000; font-weight:900; white-space:nowrap;">⚡ TEST AUTO-APPROVAL</button>
-            </div>
-            <div style="font-size:11px; color:#94a3b8; margin-top:6px;">
-              💡 <em>Whenever PhonePe, FamApp, or Bank alerts arrive (via Cloud or Android Automate), the bot matches the 12-digit UTR in Supabase and marks the squad as <strong>⚡ AUTO-APPROVED</strong> in 1 second!</em>
+              <button class="btn-action-primary-sm" id="btn-simulate-sms-verify" style="white-space:nowrap;">MATCH ALERT</button>
             </div>
           </div>
         </div>
@@ -621,70 +597,69 @@
               <tr>
                 <th>SLOT</th>
                 <th>SQUAD NAME</th>
-                <th>CAPTAIN (WHATSAPP)</th>
-                <th>12-DIGIT UTR NUMBER</th>
+                <th>CAPTAIN / CONTACT</th>
+                <th>12-DIGIT UTR</th>
                 <th>AMOUNT</th>
                 <th>PROOF</th>
                 <th>PAYMENT STATUS</th>
-                <th style="text-align:right;">ORGANIZER ACTIONS</th>
+                <th style="text-align:right;">ACTIONS</th>
               </tr>
             </thead>
-            <tbody id="ws-payments-tbody">
-            </tbody>
+            <tbody id="ws-payments-tbody"></tbody>
           </table>
         </div>
       </div>
+
       <div class="ws-panel" id="panel-ws-pools">
         <div class="section-header-row">
           <div>
-            <h2 class="section-title">🏊 POOLS & GROUP STAGE MANAGER</h2>
-            <p class="section-sub">Create multiple pools (Pool A, Pool B, Finals) and place registered squads into their groups.</p>
+            <h2 class="section-title">POOLS & GROUP STAGE MANAGER</h2>
+            <p class="section-sub">Organize brackets into Pool A, Pool B, or Finals and balance squad assignments.</p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn-secondary-sm" id="btn-auto-distribute-pools">⚡ AUTO-DISTRIBUTE SQUADS</button>
-            <button class="btn-secondary-sm" id="btn-shuffle-pools">🔀 SHUFFLE POOLS</button>
-            <button class="btn-action-primary" id="btn-open-create-pool-modal">+ CREATE NEW POOL</button>
+            <button class="btn-secondary-sm" id="btn-auto-distribute-pools">AUTO-DISTRIBUTE</button>
+            <button class="btn-secondary-sm" id="btn-shuffle-pools">SHUFFLE POOLS</button>
+            <button class="btn-action-primary" id="btn-open-create-pool-modal">+ CREATE POOL</button>
           </div>
         </div>
-        <div class="pools-grid" id="ws-pools-container">
-        </div>
+        <div class="pools-grid" id="ws-pools-container"></div>
       </div>
+
       <div class="ws-panel" id="panel-ws-teams">
         <div class="section-header-row">
           <div>
             <h2 class="section-title">SQUADS & PLAYER ROSTERS</h2>
-            <p class="section-sub">Add squads, assign slot numbers, edit IGNs and Free Fire UIDs for every player.</p>
+            <p class="section-sub">Verified squad roster directory, slot assignments, IGNs, and in-game UIDs.</p>
           </div>
-          <button class="btn-action-primary" id="btn-open-add-team-modal">+ ADD NEW SQUAD</button>
+          <button class="btn-action-primary" id="btn-open-add-team-modal">+ ADD SQUAD</button>
         </div>
-        <div class="teams-roster-list" id="ws-teams-container">
-        </div>
+        <div class="teams-roster-list" id="ws-teams-container"></div>
       </div>
+
       <div class="ws-panel" id="panel-ws-matches">
         <div class="section-header-row">
           <div>
             <h2 class="section-title">MATCH SCHEDULE & CUSTOM ROOMS</h2>
-            <p class="section-sub">Generate custom room IDs, passwords, and track live match progress.</p>
+            <p class="section-sub">Approved squads unlock custom room IDs and passwords ahead of lobby launch.</p>
           </div>
-          <button class="btn-action-primary" id="btn-open-add-match-modal">+ SCHEDULE NEW MATCH</button>
+          <button class="btn-action-primary" id="btn-open-add-match-modal">+ SCHEDULE MATCH</button>
         </div>
-        <div class="tourney-cards-grid" id="ws-matches-grid">
-        </div>
+        <div class="tourney-cards-grid" id="ws-matches-grid"></div>
       </div>
+
       <div class="ws-panel" id="panel-ws-match-standings">
         <div class="match-selector-bar">
-          <label class="form-label-inline">SELECT MATCH TO EDIT:</label>
-          <select class="form-select-sm" id="ws-match-select-dropdown">
-          </select>
+          <label class="form-label-inline">SELECT MATCH:</label>
+          <select class="form-select-sm" id="ws-match-select-dropdown"></select>
           <div class="match-actions-inline">
-            <button class="btn-secondary-sm" id="btn-ws-save-match-results">💾 SAVE MATCH SCORES</button>
-            <button class="btn-action-primary-sm" id="btn-ws-publish-match">📢 PUBLISH TO OVERALL</button>
+            <button class="btn-secondary-sm" id="btn-ws-save-match-results">SAVE SCORES</button>
+            <button class="btn-action-primary-sm" id="btn-ws-publish-match">PUBLISH TO OVERALL</button>
           </div>
         </div>
         <div class="match-status-banner">
-          <span class="msb-lbl">Editing Standings for:</span>
-          <span class="msb-val" id="ws-active-match-title">Match 1 - Bermuda Battle</span>
-          <span class="badge-tag live" id="ws-active-match-status">COMPLETED</span>
+          <span class="msb-lbl">Active Match:</span>
+          <span class="msb-val" id="ws-active-match-title">Match 1</span>
+          <span class="badge-tag live" id="ws-active-match-status">SCHEDULED</span>
         </div>
         <div class="custom-table-wrapper">
           <table class="anime-table">
@@ -699,23 +674,23 @@
                 <th>BONUS</th>
                 <th>PENALTY</th>
                 <th>MATCH TOTAL</th>
-                <th>ACTIONS</th>
+                <th style="text-align:right;">ACTIONS</th>
               </tr>
             </thead>
-            <tbody id="ws-match-standings-tbody">
-            </tbody>
+            <tbody id="ws-match-standings-tbody"></tbody>
           </table>
         </div>
       </div>
+
       <div class="ws-panel" id="panel-ws-overall-standings">
         <div class="section-header-row">
           <div>
             <h2 class="section-title">CUMULATIVE OVERALL STANDINGS</h2>
-            <p class="section-sub">Live aggregated leaderboard computed across all completed and live matches.</p>
+            <p class="section-sub">Aggregated tournament standings computed across completed & live matches.</p>
           </div>
           <div style="display:flex; gap:8px;">
-            <button class="btn-secondary-sm" id="btn-ws-create-checkpoint">🔖 CREATE CHECKPOINT</button>
-            <button class="btn-revert-sm" id="btn-ws-open-revert-modal">⏪ REVERT STANDINGS</button>
+            <button class="btn-secondary-sm" id="btn-ws-create-checkpoint">CREATE CHECKPOINT</button>
+            <button class="btn-revert-sm" id="btn-ws-open-revert-modal">REVERT STANDINGS</button>
           </div>
         </div>
         <div class="custom-table-wrapper">
@@ -730,19 +705,18 @@
                 <th>ELIMS PTS</th>
                 <th>POSITION PTS</th>
                 <th>TOTAL PTS</th>
-                <th>ACTIONS / EDIT MATCHES</th>
+                <th style="text-align:right;">ACTIONS</th>
               </tr>
             </thead>
-            <tbody id="ws-overall-standings-tbody">
-            </tbody>
+            <tbody id="ws-overall-standings-tbody"></tbody>
           </table>
         </div>
       </div>
+
       <div class="ws-panel" id="panel-ws-points-rules">
         <div class="form-card">
-          <h3 class="card-form-title">EDIT POINT SYSTEM RULES (LIVE RE-CALCULATION)</h3>
-          <p class="card-form-sub">Modifying these rules will instantly recalculate placement and kill points for all
-            matches.</p>
+          <h3 class="card-form-title">POINT SYSTEM & TOURNAMENT LIMITS</h3>
+          <p class="card-form-sub">Updating scoring rules recalculates all match totals cleanly across the bracket.</p>
           <div class="form-row-3">
             <div class="form-group">
               <label class="form-label">Kill Point Multiplier</label>
@@ -753,64 +727,53 @@
               <input type="number" class="form-input" id="ws-rules-slots" value="12" min="2" max="64">
             </div>
             <div class="form-group">
-              <label class="form-label">⏳ Registration & Roster Edit Deadline</label>
+              <label class="form-label">Registration & Roster Deadline</label>
               <input type="datetime-local" class="form-input" id="ws-rules-deadline">
             </div>
           </div>
-          <div class="placement-points-grid" id="ws-rules-pts-grid">
-          </div>
+          <div class="placement-points-grid" id="ws-rules-pts-grid"></div>
           <div class="form-actions-footer">
-            <button class="btn-action-primary" id="btn-ws-save-point-rules">✓ APPLY & RECALCULATE ALL POINTS</button>
+            <button class="btn-action-primary" id="btn-ws-save-point-rules">APPLY & RECALCULATE POINTS</button>
           </div>
         </div>
       </div>
+
       <div class="ws-panel" id="panel-ws-exports">
         <div class="hero-action-cards" style="margin-bottom:24px;">
           <div class="hero-action-card">
-            <div class="card-icon">📊</div>
-            <h3 class="card-heading">DOWNLOAD OVERALL CSV</h3>
-            <p class="card-desc">Export latest overall tournament standings table (16 squads, kills, placement pts,
-              total pts) with UTF-8 support.</p>
-            <button class="btn-card-launch" id="btn-export-full-csv">📥 DOWNLOAD OVERALL CSV</button>
+            <h3 class="card-heading">OVERALL STANDINGS CSV</h3>
+            <p class="card-desc">Export full leaderboard table with UTF-8 spreadsheet formatting.</p>
+            <button class="btn-card-launch" id="btn-export-full-csv">DOWNLOAD OVERALL CSV</button>
           </div>
           <div class="hero-action-card">
-            <div class="card-icon">🎯</div>
-            <h3 class="card-heading">DOWNLOAD MATCH CSV</h3>
-            <p class="card-desc">Export current selected match results & scoresheet directly into a clean CSV
-              spreadsheet.</p>
-            <button class="btn-card-launch" id="btn-export-match-csv">📥 DOWNLOAD MATCH CSV</button>
+            <h3 class="card-heading">MATCH SCORESHEET CSV</h3>
+            <p class="card-desc">Export the currently selected match placement and elimination breakdown.</p>
+            <button class="btn-card-launch" id="btn-export-match-csv">DOWNLOAD MATCH CSV</button>
           </div>
           <div class="hero-action-card">
-            <div class="card-icon">📋</div>
-            <h3 class="card-heading">COPY DISCORD / WHATSAPP</h3>
-            <p class="card-desc">Copy beautifully formatted emoji text leaderboard directly to your clipboard for
-              instant sharing.</p>
-            <button class="btn-card-launch" id="btn-export-text-report">📋 COPY TEXT REPORT</button>
+            <h3 class="card-heading">DISCORD / WHATSAPP TEXT</h3>
+            <p class="card-desc">Copy structured leaderboard text directly to clipboard for announcement channels.</p>
+            <button class="btn-card-launch" id="btn-export-text-report">COPY TEXT REPORT</button>
           </div>
         </div>
 
-        <div class="form-card" style="background:#0c0c14; border:1px solid #242436; border-radius:14px; padding:24px;">
+        <div class="form-card">
           <div class="section-header-row" style="margin-bottom:16px;">
             <div>
-              <h2 class="section-title" style="font-size:18px; color:#fff; display:flex; align-items:center; gap:8px;">
-                <span>🏆</span> 16-TEAMS ESPORTS GRAPHIC POSTER & IMAGE STUDIO
-              </h2>
-              <p class="section-sub" style="font-size:13px; color:#94a3b8; margin-top:2px;">
-                Select an esports template below. The engine will dynamically render your latest 16-squad live standings
-                into a high-res broadcast poster!
-              </p>
+              <h2 class="section-title">1080P BROADCAST STANDINGS STUDIO</h2>
+              <p class="section-sub">Render high-resolution 1920x1080 tournament graphics ready for social and stream overlays.</p>
             </div>
           </div>
 
           <div class="studio-controls-bar">
             <div class="form-group" style="margin-bottom:0; min-width:240px;">
-              <label class="form-label" style="font-size:11px; margin-bottom:4px;">SELECT DATA TO EXPORT:</label>
+              <label class="form-label" style="font-size:11px; margin-bottom:4px;">DATA SOURCE</label>
               <select class="form-select" id="export-target-select">
-                <option value="overall">🏆 Overall Cumulative Standings (16 Squads)</option>
+                <option value="overall">Overall Cumulative Standings</option>
               </select>
             </div>
             <div class="form-group" style="margin-bottom:0; min-width:200px;">
-              <label class="form-label" style="font-size:11px; margin-bottom:4px;">FILTER TEMPLATES:</label>
+              <label class="form-label" style="font-size:11px; margin-bottom:4px;">THEME TEMPLATES</label>
               <div class="template-filter-pills" id="template-filter-pills">
                 <button class="pill-btn active" data-filter="all">ALL (10)</button>
                 <button class="pill-btn" data-filter="ff">FREE FIRE (5)</button>
@@ -819,103 +782,212 @@
             </div>
           </div>
 
-          <div class="templates-grid-selector" id="templates-grid-selector">
-            <!-- 10 Minimalist Esports Graphic Templates (5 FF, 5 BGMI) -->
-          </div>
+          <div class="templates-grid-selector" id="templates-grid-selector"></div>
 
-          <div class="canvas-preview-wrapper"
-            style="margin-top:20px; background:#07070a; border:1px solid #1e1e2c; border-radius:12px; padding:16px; text-align:center;">
-            <div
-              style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
+          <div class="canvas-preview-wrapper">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
               <div style="text-align:left;">
-                <span style="font-size:13px; font-weight:800; color:#ffffff;" id="canvas-preview-theme-title">🔥 FREE
-                  FIRE: CRIMSON BLAZE</span>
-                <span style="font-size:11px; color:#94a3b8; margin-left:8px;">(1920x1080 Full HD Esports Layout)</span>
+                <span style="font-size:13px; font-weight:800; color:#ffffff;" id="canvas-preview-theme-title">FREE FIRE: CRIMSON BLAZE</span>
+                <span style="font-size:11px; color:#94a3b8; margin-left:8px;">(1920x1080 Full HD PNG)</span>
               </div>
               <div style="display:flex; gap:8px;">
-                <button class="btn-secondary-sm" id="btn-copy-canvas-img">📋 COPY IMAGE</button>
-                <button class="btn-action-primary-sm" id="btn-download-canvas-img"
-                  style="background:#ff2d55; box-shadow:0 0 16px rgba(255,45,85,0.4);">📸 DOWNLOAD 1080P POSTER
-                  (PNG)</button>
+                <button class="btn-secondary-sm" id="btn-copy-canvas-img">COPY IMAGE</button>
+                <button class="btn-action-primary-sm" id="btn-download-canvas-img">DOWNLOAD 1080P PNG</button>
               </div>
             </div>
-            <div class="canvas-container-responsive"
-              style="max-width:100%; overflow:hidden; border-radius:8px; border:1px solid #28283a; box-shadow:0 12px 36px rgba(0,0,0,0.6);">
-              <canvas id="esports-standings-canvas" width="1920" height="1080"
-                style="width:100%; height:auto; display:block; aspect-ratio:16/9;"></canvas>
+            <div class="canvas-container-responsive">
+              <canvas id="esports-standings-canvas" width="1920" height="1080" style="width:100%; height:auto; display:block; aspect-ratio:16/9;"></canvas>
             </div>
           </div>
         </div>
       </div>
     </section>
-    <!-- FOOTER WITH GOOGLE OAUTH COMPLIANCE & LEGAL LINKS -->
-    <footer class="app-footer" style="margin-top:50px; border-top:1px solid #28283c; padding:30px 20px 90px 20px; background:#0c0c16; text-align:center; font-size:13px; color:#94a3b8;">
-      <div style="max-width:900px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
-        <div style="text-align:left;">
-          <div style="font-family:'Rajdhani', sans-serif; font-size:18px; font-weight:700; color:#00f0ff; letter-spacing:1px;">⚡ VORTEX ESPORTS</div>
-          <div style="font-size:11px; color:#64748b; margin-top:2px;">Automated Esports Tournament & Verification OS</div>
+
+    <footer class="app-footer">
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <div class="footer-logo">VORTEX ESPORTS OS</div>
+          <div class="footer-tag">Verified Mobile OTP • Role-Enforced Tournament Platform</div>
         </div>
-        <div style="display:flex; gap:20px; align-items:center; flex-wrap:wrap;">
-          <a href="/privacy.html" target="_blank" style="color:#cbd5e1; text-decoration:none; transition:color 0.2s;" onmouseover="this.style.color='#00f0ff'" onmouseout="this.style.color='#cbd5e1'">Privacy Policy</a>
-          <a href="/terms.html" target="_blank" style="color:#cbd5e1; text-decoration:none; transition:color 0.2s;" onmouseover="this.style.color='#00f0ff'" onmouseout="this.style.color='#cbd5e1'">Terms of Service</a>
-          <a href="mailto:spandanpatra1234@gmail.com" style="color:#38bdf8; text-decoration:none;">Support & Developer</a>
+        <div class="footer-links">
+          <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+          <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a>
+          <a href="mailto:spandanpatra1234@gmail.com">Developer Support</a>
         </div>
       </div>
-      <div style="margin-top:16px; font-size:11px; color:#475569; line-height:1.5;">
-        Vortex Esports adheres strictly to the Google API Services User Data Policy, including Limited Use requirements.<br>
-        © 2026 Vortex Esports. All rights reserved.
+      <div class="footer-legal">
+        Protected by HMAC-SHA256 HttpOnly session cookies, single-use mobile OTP challenges, and server-side RBAC. © 2026 Vortex Esports.
       </div>
     </footer>
   </main>
+
+  <!-- ==================== MOBILE OTP & PROFILE ONBOARDING MODAL ==================== -->
   <div class="modal-overlay" id="modal-auth">
-    <div class="modal-content">
+    <div class="modal-content" style="max-width:480px;">
       <div class="modal-header">
-        <h3 class="modal-title" id="auth-modal-title">ORGANIZER CLOUD ACCESS</h3>
-        <button class="btn-close-modal" id="btn-close-auth-modal">✕</button>
+        <div>
+          <h3 class="modal-title" id="auth-modal-title">MOBILE OTP SIGN IN</h3>
+          <p class="modal-sub-desc" style="margin-bottom:0;" id="auth-modal-subtitle">Passwordless 6-digit SMS verification</p>
+        </div>
+        <button class="btn-close-modal" id="btn-close-auth-modal" aria-label="Close">✕</button>
       </div>
+
       <div class="modal-body">
-        <div class="auth-tabs-row">
-          <button class="auth-tab-btn active" id="tab-auth-login">LOG IN (EXISTING ACCOUNT)</button>
-          <button class="auth-tab-btn" id="tab-auth-signup">CREATE NEW ACCOUNT</button>
+        <!-- Step Progress Indicator -->
+        <div class="otp-steps-indicator" id="otp-steps-indicator">
+          <span class="otp-step active" id="otp-step-dot-1">1. Mobile</span>
+          <span class="otp-step-sep"></span>
+          <span class="otp-step" id="otp-step-dot-2">2. Verify OTP</span>
+          <span class="otp-step-sep"></span>
+          <span class="otp-step" id="otp-step-dot-3">3. Profile</span>
         </div>
-        <div id="auth-form-login">
+
+        <!-- STEP 1: MOBILE NUMBER -->
+        <div id="auth-step-phone">
           <div class="form-group">
-            <label class="form-label">Organizer Email Address *</label>
-            <input type="email" class="form-input" id="auth-login-email" placeholder="organizer@gmail.com"
-              autocomplete="email">
+            <label class="form-label" for="auth-phone-input">Mobile Number *</label>
+            <input type="tel" class="form-input" id="auth-phone-input" placeholder="+91 9876543210 or 10-digit mobile" autocomplete="tel" inputmode="tel">
+            <span class="form-hint">10-digit numbers default to +91. International numbers include country code (e.g. +14155550100).</span>
           </div>
-          <div class="form-group">
-            <label class="form-label">Password *</label>
-            <input type="password" class="form-input" id="auth-login-password" placeholder="••••••••"
-              autocomplete="current-password">
-          </div>
-        </div>
-        <div id="auth-form-signup" style="display:none;">
-          <div class="form-group">
-            <label class="form-label">Organizer Display Name</label>
-            <input type="text" class="form-input" id="auth-signup-name" placeholder="e.g. Aero_Boss"
-              autocomplete="name">
-          </div>
-          <div class="form-group">
-            <label class="form-label">Organizer Email Address *</label>
-            <input type="email" class="form-input" id="auth-signup-email" placeholder="organizer@gmail.com"
-              autocomplete="email">
-          </div>
-          <div class="form-group">
-            <label class="form-label">Create Password (Min 6 chars) *</label>
-            <input type="password" class="form-input" id="auth-signup-password" placeholder="••••••••"
-              autocomplete="new-password">
+          <div class="security-assurance-note">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Encrypted HMAC-hashed OTP • No password stored • Rate-limit protected</span>
           </div>
         </div>
+
+        <!-- STEP 2: 6-DIGIT OTP -->
+        <div id="auth-step-otp" style="display:none;">
+          <p class="modal-sub-desc" style="margin-bottom:12px;">
+            Enter the 6-digit verification code sent to <strong id="auth-masked-phone" style="color:#ffffff;">+91 ••••••0000</strong>
+          </p>
+          <div class="otp-dev-banner" id="auth-dev-otp-banner" style="display:none;">
+            <span>TEST MODE OTP:</span>
+            <strong id="auth-dev-otp-code">------</strong>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="auth-otp-input">6-Digit OTP Code *</label>
+            <input type="text" class="form-input otp-code-input" id="auth-otp-input" placeholder="••••••" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+            <button type="button" class="btn-link-action" id="btn-change-otp-phone">← Change Mobile Number</button>
+            <button type="button" class="btn-secondary-sm" id="btn-resend-otp" style="font-size:11px; padding:5px 10px;">Resend OTP</button>
+          </div>
+        </div>
+
+        <!-- STEP 3: MANDATORY PROFILE SETUP (ORGANIZER OR PLAYER) -->
+        <div id="auth-step-profile" style="display:none;">
+          <p class="modal-sub-desc" style="margin-bottom:12px;">
+            Mobile verified (<strong id="auth-profile-phone" style="color:#34d399;">+91 ••••••</strong>). Complete your profile and choose your account role.
+          </p>
+          <div class="form-group">
+            <label class="form-label">Select Account Role *</label>
+            <div class="role-selector-grid" id="profile-role-selector">
+              <button type="button" class="role-option-card active" data-role="player" id="role-opt-player">
+                <div class="role-opt-header">
+                  <span class="user-role-pill player">PLAYER</span>
+                </div>
+                <strong>Competitor / Captain</strong>
+                <small>Join arenas, register squads, upload UTR & view approved room IDs. Cannot edit organizer settings.</small>
+              </button>
+              <button type="button" class="role-option-card" data-role="organizer" id="role-opt-organizer">
+                <div class="role-opt-header">
+                  <span class="user-role-pill organizer">ORGANIZER</span>
+                </div>
+                <strong>Tournament Host</strong>
+                <small>Full organizer access: host tournaments, manage pools, verify payments & publish scores.</small>
+              </button>
+            </div>
+            <input type="hidden" id="profile-selected-role" value="player">
+          </div>
+
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label" for="profile-display-name">Display Name *</label>
+              <input type="text" class="form-input" id="profile-display-name" placeholder="e.g. Kiryu_FF" maxlength="40" autocomplete="nickname">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="profile-gamer-uid">In-Game UID (Optional)</label>
+              <input type="text" class="form-input" id="profile-gamer-uid" placeholder="e.g. 77489210" maxlength="32">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="profile-preferred-game">Primary Game</label>
+            <select class="form-select" id="profile-preferred-game">
+              <option value="Free Fire MAX">Free Fire MAX</option>
+              <option value="Free Fire (Standard)">Free Fire (Standard)</option>
+              <option value="BGMI / PUBG">BGMI / PUBG</option>
+              <option value="COD Mobile">COD Mobile</option>
+              <option value="Custom BR">Custom BR</option>
+            </select>
+          </div>
+        </div>
+
         <div class="auth-error-box" id="auth-error-msg"></div>
         <div class="auth-success-box" id="auth-success-msg"></div>
       </div>
+
       <div class="modal-footer">
         <button class="btn-secondary-sm" id="btn-cancel-auth">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-submit-auth">LOG IN ➔</button>
+        <button class="btn-action-primary-sm" id="btn-submit-auth">SEND OTP →</button>
       </div>
     </div>
   </div>
+
+  <!-- ==================== USER ACCOUNT & PROFILE MODAL ==================== -->
+  <div class="modal-overlay" id="modal-account-profile">
+    <div class="modal-content" style="max-width:460px;">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">ACCOUNT & STATUS</h3>
+          <p class="modal-sub-desc" style="margin-bottom:0;">Verified Mobile Profile & Role Permissions</p>
+        </div>
+        <button class="btn-close-modal" id="btn-close-account-modal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="account-status-summary">
+          <div>
+            <div class="acc-label">VERIFIED MOBILE</div>
+            <div class="acc-val" id="acc-masked-phone">+91 ••••••0000</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="acc-label">ACCOUNT ROLE</div>
+            <span class="user-role-pill player" id="acc-role-badge">PLAYER</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="acc-edit-name">Display Name *</label>
+          <input type="text" class="form-input" id="acc-edit-name" maxlength="40">
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="acc-edit-uid">In-Game UID</label>
+            <input type="text" class="form-input" id="acc-edit-uid" maxlength="32">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="acc-edit-game">Primary Game</label>
+            <select class="form-select" id="acc-edit-game">
+              <option value="Free Fire MAX">Free Fire MAX</option>
+              <option value="Free Fire (Standard)">Free Fire (Standard)</option>
+              <option value="BGMI / PUBG">BGMI / PUBG</option>
+              <option value="COD Mobile">COD Mobile</option>
+              <option value="Custom BR">Custom BR</option>
+            </select>
+          </div>
+        </div>
+        <p class="form-hint" id="acc-role-permissions-note">Role permissions are enforced server-side and locked after onboarding.</p>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button class="btn-row-del" id="btn-acc-logout">SIGN OUT</button>
+        <div style="display:flex; gap:10px;">
+          <button class="btn-secondary-sm" id="btn-cancel-account-modal">CLOSE</button>
+          <button class="btn-action-primary-sm" id="btn-save-account-profile">SAVE PROFILE</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TEAM EDIT MODAL -->
   <div class="modal-overlay" id="modal-team-edit">
     <div class="modal-content">
       <div class="modal-header">
@@ -926,8 +998,8 @@
         <input type="hidden" id="edit-team-idx" value="-1">
         <div class="form-row-2">
           <div class="form-group">
-            <label class="form-label">Slot Number (1-12)</label>
-            <input type="number" class="form-input" id="team-input-slot" value="1" min="1" max="48">
+            <label class="form-label">Slot Number (1-64)</label>
+            <input type="number" class="form-input" id="team-input-slot" value="1" min="1" max="64">
           </div>
           <div class="form-group">
             <label class="form-label">Squad Tag (e.g. SNE)</label>
@@ -943,9 +1015,9 @@
           <input type="text" class="form-input" id="team-input-captain" placeholder="e.g. Kiryu_FF (UID: 77489210)">
         </div>
         <div class="form-group">
-          <label class="form-label">🏊 Assigned Pool / Group</label>
+          <label class="form-label">Assigned Pool / Group</label>
           <select class="form-select" id="team-input-pool">
-            <option value="">⚪ Unassigned / General Pool</option>
+            <option value="">Unassigned / General Pool</option>
           </select>
         </div>
       </div>
@@ -955,66 +1027,69 @@
       </div>
     </div>
   </div>
+
   <!-- CREATE POOL MODAL -->
   <div class="modal-overlay" id="modal-create-pool">
     <div class="modal-content" style="max-width:480px;">
       <div class="modal-header">
-        <h3 class="modal-title">🏊 CREATE TOURNAMENT POOL / GROUP</h3>
+        <h3 class="modal-title">CREATE TOURNAMENT POOL / GROUP</h3>
         <button class="btn-close-modal" id="btn-close-pool-modal">✕</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
           <label class="form-label">Pool / Group Name *</label>
-          <input type="text" class="form-input" id="new-pool-name" placeholder="e.g. Pool A (Group Alpha), Pool B, Grand Finals">
+          <input type="text" class="form-input" id="new-pool-name" placeholder="e.g. Pool A, Group Alpha, Grand Finals">
         </div>
         <div class="form-row-2">
           <div class="form-group">
             <label class="form-label">Max Squad Slots *</label>
-            <input type="number" class="form-input" id="new-pool-slots" value="12" min="2" max="32">
+            <input type="number" class="form-input" id="new-pool-slots" value="12" min="2" max="64">
           </div>
           <div class="form-group">
-            <label class="form-label">Pool Color Theme</label>
+            <label class="form-label">Pool Accent Color</label>
             <select class="form-select" id="new-pool-color">
-              <option value="#00f0ff">Cyan (Default)</option>
-              <option value="#ffd700">Gold / Finals</option>
-              <option value="#ff2d55">Crimson Blaze</option>
-              <option value="#34d399">Emerald Green</option>
-              <option value="#a855f7">Purple Nebula</option>
-              <option value="#ff6b35">Sunset Orange</option>
+              <option value="#22d3ee">Cyan</option>
+              <option value="#f59e0b">Amber Gold</option>
+              <option value="#f43f5e">Crimson</option>
+              <option value="#10b981">Emerald</option>
+              <option value="#8b5cf6">Violet</option>
+              <option value="#f97316">Orange</option>
             </select>
           </div>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary-sm" id="btn-cancel-pool">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-submit-create-pool">CREATE POOL ➔</button>
+        <button class="btn-action-primary-sm" id="btn-submit-create-pool">CREATE POOL →</button>
       </div>
     </div>
   </div>
+
   <!-- MOVE / ASSIGN SQUAD TO POOL MODAL -->
   <div class="modal-overlay" id="modal-move-squad-pool">
     <div class="modal-content" style="max-width:440px;">
       <div class="modal-header">
-        <h3 class="modal-title">🎯 ASSIGN SQUAD TO POOL</h3>
+        <h3 class="modal-title">ASSIGN SQUAD TO POOL</h3>
         <button class="btn-close-modal" id="btn-close-move-pool-modal">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="move-pool-team-idx" value="-1">
-        <p style="font-size:13px; color:#cbd5e1; margin-bottom:14px;">
-          Select target pool to place squad <strong id="move-pool-squad-name" style="color:#00f0ff;">Squad</strong>:
+        <p class="modal-sub-desc">
+          Assign <strong id="move-pool-squad-name" style="color:#22d3ee;">Squad</strong> to a tournament pool:
         </p>
         <div class="form-group">
-          <label class="form-label">Choose Pool / Group</label>
-          <select class="form-select" id="select-target-pool">
-          </select>
+          <label class="form-label">Target Pool</label>
+          <select class="form-select" id="select-target-pool"></select>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary-sm" id="btn-cancel-move-pool">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-confirm-move-pool">CONFIRM PLACEMENT ➔</button>
+        <button class="btn-action-primary-sm" id="btn-confirm-move-pool">CONFIRM →</button>
       </div>
     </div>
   </div>
+
+  <!-- PLAYER EDIT MODAL -->
   <div class="modal-overlay" id="modal-player-edit">
     <div class="modal-content">
       <div class="modal-header">
@@ -1029,7 +1104,7 @@
           <input type="text" class="form-input" id="player-input-name" placeholder="e.g. Kiryu_FF">
         </div>
         <div class="form-group">
-          <label class="form-label">Free Fire UID *</label>
+          <label class="form-label">In-Game UID *</label>
           <input type="text" class="form-input" id="player-input-uid" placeholder="e.g. 77489210">
         </div>
         <div class="form-group">
@@ -1049,17 +1124,19 @@
       </div>
     </div>
   </div>
+
+  <!-- MATCH SCHEDULE MODAL -->
   <div class="modal-overlay" id="modal-match-edit">
     <div class="modal-content">
       <div class="modal-header">
-        <h3 class="modal-title">SCHEDULE NEW CUSTOM MATCH</h3>
+        <h3 class="modal-title">SCHEDULE CUSTOM MATCH</h3>
         <button class="btn-close-modal" id="btn-close-match-modal">✕</button>
       </div>
       <div class="modal-body">
         <div class="form-row-2">
           <div class="form-group">
             <label class="form-label">Match Title *</label>
-            <input type="text" class="form-input" id="match-input-title" placeholder="e.g. Match 4 - Pool A Bermuda">
+            <input type="text" class="form-input" id="match-input-title" placeholder="e.g. Match 1 - Pool A Bermuda">
           </div>
           <div class="form-group">
             <label class="form-label">Target Pool / Stage</label>
@@ -1080,7 +1157,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Match Scheduled Time</label>
+            <label class="form-label">Scheduled Time</label>
             <input type="text" class="form-input" id="match-input-time" value="9:30 PM IST">
           </div>
         </div>
@@ -1101,6 +1178,8 @@
       </div>
     </div>
   </div>
+
+  <!-- REVERT STANDINGS MODAL -->
   <div class="modal-overlay" id="modal-revert-standings">
     <div class="modal-content">
       <div class="modal-header">
@@ -1108,23 +1187,22 @@
         <button class="btn-close-modal" id="btn-close-revert-modal">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-sub-desc">Select a historical snapshot to instantly revert all points and standings back to that
-          state:</p>
-        <div class="checkpoints-list" id="revert-checkpoints-list">
-        </div>
+        <p class="modal-sub-desc">Select a saved checkpoint snapshot to restore points and standings:</p>
+        <div class="checkpoints-list" id="revert-checkpoints-list"></div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary-sm" id="btn-cancel-revert">CLOSE</button>
       </div>
     </div>
   </div>
+
+  <!-- TEAM MATCH SCORES MODAL -->
   <div class="modal-overlay" id="modal-team-matches-edit">
     <div class="modal-content" style="max-width:780px;">
       <div class="modal-header">
         <div>
-          <h3 class="modal-title" id="modal-team-matches-title">EDIT ALL MATCH SCORES FOR SQUAD</h3>
-          <p class="modal-sub-desc" style="margin-bottom:0;">Edit rank, kills, bonus, and penalty across all matches.
-            Auto-calculates cumulative points live.</p>
+          <h3 class="modal-title" id="modal-team-matches-title">EDIT MATCH SCORES FOR SQUAD</h3>
+          <p class="modal-sub-desc" style="margin-bottom:0;">Modify placement rank, kills, bonus, and penalty across scheduled matches.</p>
         </div>
         <button class="btn-close-modal" id="btn-close-team-matches-modal">✕</button>
       </div>
@@ -1142,25 +1220,24 @@
                 <th>CALC PTS</th>
               </tr>
             </thead>
-            <tbody id="modal-team-matches-tbody">
-            </tbody>
+            <tbody id="modal-team-matches-tbody"></tbody>
           </table>
         </div>
-        <div class="team-modal-summary-strip" id="team-modal-stats-summary">
-        </div>
+        <div class="team-modal-summary-strip" id="team-modal-stats-summary"></div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary-sm" id="btn-cancel-team-matches">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-save-team-matches">💾 SAVE & AUTO-CALCULATE ALL MATCHES</button>
+        <button class="btn-action-primary-sm" id="btn-save-team-matches">SAVE & RECALCULATE</button>
       </div>
     </div>
   </div>
-  <!-- SQUAD SELF-REGISTRATION MODAL FOR PLAYERS -->
+
+  <!-- SQUAD REGISTRATION MODAL -->
   <div class="modal-overlay" id="modal-squad-registration">
     <div class="modal-content" style="max-width:620px;">
       <div class="modal-header">
         <div>
-          <h3 class="modal-title">📝 TOURNAMENT SQUAD REGISTRATION</h3>
+          <h3 class="modal-title">TOURNAMENT SQUAD REGISTRATION</h3>
           <p class="modal-sub-desc" style="margin-bottom:0;" id="reg-modal-tourney-title">Register your squad roster</p>
         </div>
         <button class="btn-close-modal" id="btn-close-reg-modal">✕</button>
@@ -1170,51 +1247,45 @@
         <input type="hidden" id="reg-is-edit-mode" value="0">
         <input type="hidden" id="reg-edit-team-idx" value="-1">
 
-        <h4
-          style="font-size:13px; font-weight:900; color:#ff2d55; margin-bottom:10px; border-bottom:1px solid #28283c; padding-bottom:4px;">
-          1. SQUAD DETAILS</h4>
+        <h4 class="reg-section-title">1. SQUAD DETAILS</h4>
         <div class="form-row-2">
           <div class="form-group">
             <label class="form-label">Squad / Team Name *</label>
             <input type="text" class="form-input" id="reg-squad-name" placeholder="e.g. Shadow Strikers" required>
           </div>
           <div class="form-group">
-            <label class="form-label">Squad Tag (e.g. SS / NOVA)</label>
+            <label class="form-label">Squad Tag (e.g. SS)</label>
             <input type="text" class="form-input" id="reg-squad-tag" placeholder="e.g. SS" maxlength="6">
           </div>
         </div>
 
-        <h4
-          style="font-size:13px; font-weight:900; color:#ffd700; margin-top:12px; margin-bottom:10px; border-bottom:1px solid #28283c; padding-bottom:4px;">
-          2. TEAM LEADER / CAPTAIN (Point of Contact)</h4>
+        <h4 class="reg-section-title gold">2. CAPTAIN / IGL CONTACT</h4>
         <div class="form-row-2">
           <div class="form-group">
-            <label class="form-label">Leader Full Name *</label>
+            <label class="form-label">Captain Full Name *</label>
             <input type="text" class="form-input" id="reg-leader-name" placeholder="e.g. Rahul Sharma" required>
           </div>
           <div class="form-group">
-            <label class="form-label">Leader In-Game Name (IGN) *</label>
+            <label class="form-label">Captain In-Game Name (IGN) *</label>
             <input type="text" class="form-input" id="reg-leader-ign" placeholder="e.g. Shadow_Leader" required>
           </div>
         </div>
         <div class="form-row-2">
           <div class="form-group">
-            <label class="form-label">Leader In-Game UID *</label>
+            <label class="form-label">Captain In-Game UID *</label>
             <input type="text" class="form-input" id="reg-leader-uid" placeholder="e.g. 77489210" required>
           </div>
           <div class="form-group">
-            <label class="form-label">WhatsApp Number * (For Room ID & Pass)</label>
+            <label class="form-label">WhatsApp / Contact Number *</label>
             <input type="tel" class="form-input" id="reg-leader-whatsapp" placeholder="e.g. +91 9876543210" required>
           </div>
         </div>
         <div class="form-group">
           <label class="form-label">Email Address (Optional)</label>
-          <input type="email" class="form-input" id="reg-leader-email" placeholder="e.g. leader@gmail.com">
+          <input type="email" class="form-input" id="reg-leader-email" placeholder="e.g. captain@example.com">
         </div>
 
-        <h4
-          style="font-size:13px; font-weight:900; color:#00f0ff; margin-top:12px; margin-bottom:10px; border-bottom:1px solid #28283c; padding-bottom:4px;">
-          3. TEAMMATES ROSTER</h4>
+        <h4 class="reg-section-title cyan">3. TEAMMATES ROSTER</h4>
         <div class="form-row-2">
           <div class="form-group">
             <label class="form-label">Player 2 IGN *</label>
@@ -1246,206 +1317,192 @@
           </div>
         </div>
 
-        <!-- 4. UPI PAYMENT SECTION (PAID ENTRY ONLY) -->
-        <div id="reg-payment-section" style="display:none; margin-top:16px; background:#141422; border:1.5px solid #ffd700; border-radius:10px; padding:16px;">
+        <div id="reg-payment-section" class="reg-payment-card" style="display:none;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <h4 style="font-size:13px; font-weight:900; color:#ffd700; margin:0;">
-              💰 4. ENTRY FEE PAYMENT (REQUIRED)
-            </h4>
-            <span id="reg-pay-amt-badge" style="background:#ffd700; color:#000; font-size:11px; font-weight:900; padding:2px 8px; border-radius:4px;">₹50 / SQUAD</span>
+            <h4 style="font-size:13px; font-weight:800; color:#f59e0b; margin:0;">4. ENTRY FEE PAYMENT</h4>
+            <span id="reg-pay-amt-badge" class="badge-tag open">₹50 / SQUAD</span>
           </div>
           <p style="font-size:12px; color:#cbd5e1; margin-bottom:14px; line-height:1.5;">
-            Scan QR code or click <strong>1-Click Pay</strong> to pay via GPay/PhonePe/Paytm. Payment successful hone ke baad receipt ka <strong>12-digit UPI UTR / Ref Number</strong> niche enter karein.
+            Scan the QR code or click <strong>Pay via UPI App</strong>, then enter your <strong>12-digit UPI UTR / Reference Number</strong> below.
           </p>
 
-          <!-- Dynamic QR Code & 1-Click Pay Options (Pure 1-Click & Scan Only) -->
-          <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-bottom:16px; background:#0f0f18; padding:12px; border-radius:8px; border:1px solid #28283c;">
-            <div style="text-align:center; background:#ffffff; padding:6px; border-radius:8px; width:130px; height:130px; display:flex; align-items:center; justify-content:center; box-shadow:0 0 15px rgba(0,240,255,0.15);">
+          <div class="upi-qr-box">
+            <div class="upi-qr-wrap">
               <img id="reg-upi-qr-img" src="" alt="UPI QR Code" style="width:118px; height:118px; display:block; border-radius:4px;">
             </div>
             <div style="flex:1; min-width:180px;">
-              <div style="font-size:11px; color:#38bdf8; font-weight:800; margin-bottom:4px;">🔒 INSTANT 1-CLICK PAYMENT:</div>
-              <p style="font-size:11px; color:#94a3b8; margin-bottom:8px; line-height:1.4;">
-                Amount, Organizer, and Unique Reference are pre-locked. No manual typing needed!
+              <div style="font-size:11px; color:#38bdf8; font-weight:800; margin-bottom:4px;">LOCKED NPCI INTENT</div>
+              <p style="font-size:11px; color:#94a3b8; margin-bottom:10px; line-height:1.4;">
+                Amount, payee UPI, and unique tracking reference are pre-filled automatically.
               </p>
-              <a id="btn-upi-intent-pay" href="#" class="btn-action-primary" style="display:block; text-align:center; text-decoration:none; padding:10px 14px; font-size:12px; background:linear-gradient(135deg, #00f0ff, #ffd700); color:#000000; font-weight:900; border-radius:6px; box-shadow:0 4px 15px rgba(0,240,255,0.3);">
-                ⚡ 1-CLICK PAY VIA GPAY / PHONEPE / PAYTM
+              <a id="btn-upi-intent-pay" href="#" class="btn-action-primary" style="display:block; text-align:center; text-decoration:none; padding:10px 14px;">
+                PAY VIA GPAY / PHONEPE / PAYTM
               </a>
-              <!-- Hidden fallback span for internal ref if needed by scripts -->
               <span id="reg-upi-id-display" style="display:none;"></span>
             </div>
           </div>
 
-          <!-- 12-Digit UTR and Proof Input -->
           <div class="form-row-2">
             <div class="form-group">
               <label class="form-label">12-Digit UPI UTR / Ref Number *</label>
               <input type="text" class="form-input" id="reg-payment-utr" placeholder="e.g. 482910482910" maxlength="24">
-              <span style="font-size:10px; color:#94a3b8;">PhonePe / Google Pay receipt mein se 12-digit number copy karein</span>
+              <span class="form-hint">Found in your UPI payment receipt details.</span>
             </div>
             <div class="form-group">
               <label class="form-label">Upload Payment Screenshot (Optional)</label>
-              <input type="file" class="form-input" id="reg-payment-screenshot" accept="image/*" style="padding:5px;">
+              <input type="file" class="form-input" id="reg-payment-screenshot" accept="image/*" style="padding:6px;">
             </div>
           </div>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary-sm" id="btn-cancel-reg">CANCEL</button>
-        <button class="btn-action-primary" id="btn-submit-registration">✓ CONFIRM SQUAD REGISTRATION</button>
+        <button class="btn-action-primary" id="btn-submit-registration">CONFIRM REGISTRATION</button>
       </div>
     </div>
   </div>
 
-  <!-- SQUAD REGISTRATION SUCCESS MODAL -->
+  <!-- REGISTRATION SUCCESS MODAL -->
   <div class="modal-overlay" id="modal-registration-success">
     <div class="modal-content" style="max-width:520px; text-align:center;">
       <div class="modal-body" style="padding:28px 24px;">
-        <div style="font-size:44px; margin-bottom:8px;" id="succ-modal-emoji">🎉</div>
-        <h2 style="font-size:22px; font-weight:900; color:#ffffff; margin-bottom:6px;" id="succ-modal-heading">SQUAD REGISTERED!</h2>
+        <div id="succ-modal-emoji" class="succ-check-badge">✓</div>
+        <h2 style="font-size:20px; font-weight:800; color:#ffffff; margin-bottom:6px;" id="succ-modal-heading">SQUAD REGISTERED</h2>
         <p style="font-size:13px; color:#94a3b8; line-height:1.5; margin-bottom:16px;">
-          Squad <strong id="succ-squad-name" style="color:#00f0ff;">Shadow Strikers</strong> registered for <strong id="succ-tourney-name" style="color:#ffffff;">Tournament</strong> at <strong id="succ-slot-tag" style="color:#ffd700;">Slot #7</strong>!
+          Squad <strong id="succ-squad-name" style="color:#22d3ee;">Shadow Strikers</strong> registered for <strong id="succ-tourney-name" style="color:#ffffff;">Tournament</strong> at <strong id="succ-slot-tag" style="color:#f59e0b;">Slot #1</strong>.
         </p>
 
-        <!-- LIVE PAYMENT VERIFICATION STATUS CARD -->
-        <div id="succ-payment-status-card" style="background:#0f172a; border:1.5px solid #00f0ff; border-radius:10px; padding:14px; margin-bottom:16px; text-align:left;">
+        <div id="succ-payment-status-card" class="bot-controls-card" style="text-align:left; margin-bottom:16px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
-            <div style="font-size:12px; font-weight:900; color:#38bdf8; display:flex; align-items:center; gap:6px;">
-              <span id="succ-pay-status-icon">⚡</span>
+            <div style="font-size:12px; font-weight:800; color:#38bdf8; display:flex; align-items:center; gap:6px;">
+              <span id="succ-pay-status-icon">•</span>
               <span id="succ-pay-status-title">AUTOMATIC PAYMENT VERIFICATION</span>
             </div>
-            <span id="succ-pay-status-pill" class="badge-tag" style="background:#2d2006; color:#ffd700; border-color:#ffd700; font-size:10px;">🟡 CHECKING LIVE</span>
+            <span id="succ-pay-status-pill" class="badge-tag open" style="font-size:10px;">CHECKING LIVE</span>
           </div>
           <div id="succ-pay-status-msg" style="font-size:12px; color:#cbd5e1; line-height:1.4;">
-            Connecting to Bank & UPI Gateway records for UTR <strong id="succ-pay-utr-display" style="color:#ffd700;">-</strong>...
+            Checking verified bank/UPI alert records for UTR <strong id="succ-pay-utr-display" style="color:#f59e0b;">-</strong>...
           </div>
           <div id="succ-pay-actions-row" style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button class="btn-action-primary-sm" id="btn-recheck-payment-now" style="background:#00f0ff; color:#000; font-weight:900; font-size:11px; padding:6px 10px;">
-              ⚡ RE-CHECK PAYMENT NOW
-            </button>
-            <span id="succ-pay-timer-txt" style="font-size:11px; color:#94a3b8;">Auto-polling live...</span>
+            <button class="btn-action-primary-sm" id="btn-recheck-payment-now">RE-CHECK PAYMENT</button>
+            <span id="succ-pay-timer-txt" style="font-size:11px; color:#94a3b8;">Auto-polling active...</span>
           </div>
         </div>
 
-        <div style="background:#141422; border:1.5px solid #28283c; border-radius:10px; padding:14px; margin-bottom:18px; text-align:left;">
-          <div style="font-size:12px; font-weight:900; color:#ff2d55; margin-bottom:4px;">⚠️ IMPORTANT NEXT STEP:</div>
-          <div style="font-size:12px; color:#cbd5e1; line-height:1.4;">
-            Join the official tournament WhatsApp & Discord groups below to receive your <strong>Custom Room ID and Password</strong> before match time!
+        <div class="bot-sub-panel dark" style="text-align:left; margin-bottom:18px;">
+          <div>
+            <div style="font-size:11px; font-weight:800; color:#f43f5e; margin-bottom:4px;">NEXT STEPS</div>
+            <div style="font-size:12px; color:#cbd5e1; line-height:1.4;">
+              Join the official tournament WhatsApp or Discord channels if linked below. Approved squads unlock room IDs inside Matches.
+            </div>
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
-          <a href="#" target="_blank" class="btn-action-primary" id="succ-btn-whatsapp"
-            style="background:#25D366; color:#000; font-weight:900; text-decoration:none; display:none;">💬 JOIN OFFICIAL WHATSAPP GROUP</a>
-          <a href="#" target="_blank" class="btn-action-primary" id="succ-btn-discord"
-            style="background:#5865F2; color:#fff; font-weight:900; text-decoration:none; display:none;">🎮 JOIN OFFICIAL DISCORD SERVER</a>
+          <a href="#" target="_blank" rel="noopener noreferrer" class="btn-action-primary" id="succ-btn-whatsapp" style="background:#16a34a; text-decoration:none; display:none;">JOIN WHATSAPP GROUP</a>
+          <a href="#" target="_blank" rel="noopener noreferrer" class="btn-action-primary" id="succ-btn-discord" style="background:#4f46e5; text-decoration:none; display:none;">JOIN DISCORD SERVER</a>
         </div>
-        <button class="btn-secondary-sm" id="btn-close-succ-modal" style="width:100%;">VIEW TOURNAMENT STANDINGS & ROSTER ➔</button>
+        <button class="btn-secondary-sm" id="btn-close-succ-modal" style="width:100%;">VIEW TOURNAMENT STANDINGS →</button>
       </div>
     </div>
   </div>
 
-  <!-- TOURNAMENT SHARE MODAL -->
+  <!-- SHARE MODAL -->
   <div class="modal-overlay" id="modal-share-tourney">
     <div class="modal-content" style="max-width:500px;">
       <div class="modal-header">
-        <h3 class="modal-title">🔗 SHARE TOURNAMENT REGISTRATION LINK</h3>
+        <h3 class="modal-title">SHARE TOURNAMENT LINK</h3>
         <button class="btn-close-modal" id="btn-close-share-modal">✕</button>
       </div>
       <div class="modal-body">
-        <p style="font-size:13px; color:#94a3b8; margin-bottom:12px;">Share this direct link with squad leaders &
-          players. Anyone clicking this link will open this tournament's registration page directly:</p>
+        <p class="modal-sub-desc">Share this direct link with squad captains and players:</p>
         <div style="display:flex; gap:8px; margin-bottom:16px;">
-          <input type="text" class="form-input" id="share-link-input" readonly
-            style="font-family:monospace; font-size:12px; color:#00f0ff;">
-          <button class="btn-action-primary-sm" id="btn-copy-share-link" style="white-space:nowrap;">📋 COPY</button>
+          <input type="text" class="form-input" id="share-link-input" readonly style="font-family:monospace; font-size:12px; color:#22d3ee;">
+          <button class="btn-action-primary-sm" id="btn-copy-share-link" style="white-space:nowrap;">COPY</button>
         </div>
         <div style="display:flex; flex-direction:column; gap:10px;">
-          <a href="#" target="_blank" class="btn-action-primary" id="share-btn-wa"
-            style="background:#25D366; color:#000; text-decoration:none; text-align:center; font-weight:900;">💬 SHARE
-            DIRECTLY ON WHATSAPP</a>
-          <button class="btn-secondary-sm" id="btn-native-share" style="display:none; width:100%; font-weight:900;">📱
-            NATIVE DEVICE SHARE SHEET</button>
+          <a href="#" target="_blank" rel="noopener noreferrer" class="btn-action-primary" id="share-btn-wa" style="background:#16a34a; text-decoration:none; text-align:center;">SHARE ON WHATSAPP</a>
+          <button class="btn-secondary-sm" id="btn-native-share" style="display:none; width:100%;">DEVICE SHARE</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- TOURNAMENT DELETE CONFIRMATION MODAL -->
+  <!-- DELETE CONFIRMATION MODAL -->
   <div class="modal-overlay" id="modal-delete-confirm">
     <div class="modal-content" style="max-width:460px;">
       <div class="modal-header">
-        <h3 class="modal-title" style="color:#ff2d55;">🗑️ DELETE TOURNAMENT</h3>
+        <h3 class="modal-title" style="color:#f43f5e;">DELETE TOURNAMENT</h3>
         <button class="btn-close-modal" id="btn-close-del-modal">✕</button>
       </div>
       <div class="modal-body">
         <p style="font-size:14px; color:#cbd5e1; line-height:1.5; margin-bottom:16px;">
-          Are you sure you want to permanently delete <strong id="del-modal-tourney-name"
-            style="color:#ffffff;">Tournament</strong>?
+          Permanently delete <strong id="del-modal-tourney-name" style="color:#ffffff;">Tournament</strong>?
         </p>
-        <div
-          style="background:#201014; border:1px solid #4a1520; color:#ff2d55; padding:12px; border-radius:8px; font-size:12px; font-weight:800;">
-          ⚠️ This will delete all matches, custom room passwords, squad rosters, and live points standings. This action
-          cannot be undone.
+        <div class="auth-error-box" style="display:block; margin-top:0;">
+          All matches, room credentials, rosters, and standings data will be permanently removed.
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary-sm" id="btn-cancel-del">CANCEL</button>
-        <button class="btn-row-del" id="btn-confirm-delete-tourney" style="padding:10px 18px; font-size:12px;">🗑️
-          DELETE PERMANENTLY</button>
+        <button class="btn-row-del" id="btn-confirm-delete-tourney" style="padding:10px 18px; font-size:12px;">DELETE PERMANENTLY</button>
       </div>
     </div>
   </div>
 
-  <!-- PAYMENT RECEIPT PROOF PREVIEW MODAL -->
+  <!-- PAYMENT RECEIPT PROOF MODAL -->
   <div class="modal-overlay" id="modal-view-receipt">
     <div class="modal-content" style="max-width:480px;">
       <div class="modal-header">
         <div>
-          <h3 class="modal-title" id="receipt-modal-title">📸 PAYMENT RECEIPT PROOF</h3>
+          <h3 class="modal-title" id="receipt-modal-title">PAYMENT RECEIPT PROOF</h3>
           <p class="modal-sub-desc" id="receipt-modal-sub" style="margin-bottom:0;">Uploaded by Captain</p>
         </div>
         <button class="btn-close-modal" id="btn-close-receipt-modal">✕</button>
       </div>
       <div class="modal-body" style="padding:16px; text-align:center;">
-        <div style="background:#090910; border:1px solid #28283c; border-radius:8px; padding:8px; max-height:420px; overflow:auto; display:flex; justify-content:center; align-items:center;">
+        <div class="receipt-img-frame">
           <img id="receipt-modal-img" src="" alt="Payment Receipt" style="max-width:100%; max-height:400px; border-radius:6px; object-fit:contain;">
         </div>
-        <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center; background:#141422; padding:10px 14px; border-radius:6px;">
+        <div class="bot-sub-panel dark" style="margin-top:12px;">
           <div style="text-align:left;">
-            <div style="font-size:10px; color:#94a3b8;">SUBMITTED UTR:</div>
-            <code id="receipt-modal-utr" style="font-size:14px; font-weight:900; color:#ffd700;">-</code>
+            <div style="font-size:10px; color:#94a3b8;">SUBMITTED UTR</div>
+            <code id="receipt-modal-utr" style="font-size:14px; font-weight:800; color:#f59e0b;">-</code>
           </div>
-          <button class="btn-action-primary-sm" id="btn-receipt-approve-now" style="background:#34d399; color:#000; font-weight:900;">
-            ✓ APPROVE SQUAD
-          </button>
+          <button class="btn-action-primary-sm" id="btn-receipt-approve-now">APPROVE SQUAD</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- MOBILE BOTTOM APP NAVIGATION BAR (1-THUMB TOUCH ACCESS) -->
-  <nav class="mobile-bottom-nav mobile-only" id="mobile-bottom-nav">
+  <!-- MOBILE BOTTOM APP NAVIGATION BAR -->
+  <nav class="mobile-bottom-nav mobile-only" id="mobile-bottom-nav" aria-label="Mobile Navigation">
     <button class="bottom-nav-item active" id="bnav-home">
-      <span class="bnav-icon">🏠</span>
-      <span class="bnav-label">Home</span>
+      <span class="bnav-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </span>
+      <span class="bnav-label">Arenas</span>
     </button>
     <button class="bottom-nav-item" id="bnav-create">
-      <span class="bnav-icon">➕</span>
+      <span class="bnav-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+      </span>
       <span class="bnav-label">Create</span>
     </button>
     <button class="bottom-nav-item" id="bnav-manage">
-      <span class="bnav-icon">🏆</span>
-      <span class="bnav-label">Manage</span>
+      <span class="bnav-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+      </span>
+      <span class="bnav-label">Tournaments</span>
     </button>
     <button class="bottom-nav-item" id="bnav-account">
-      <span class="bnav-icon">👤</span>
-      <span class="bnav-label">Account</span>
+      <span class="bnav-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      </span>
+      <span class="bnav-label" id="bnav-account-label">Account</span>
     </button>
   </nav>
 
-  <div class="toast-container" id="toast-container">
-  </div>
-  <canvas id="hero-combat-canvas" class="hero-combat-canvas" style="position:fixed; top:0; left:0; width:100vw; height:100vh; pointer-events:none; z-index:998;"></canvas>
+  <div class="toast-container" id="toast-container"></div>
   <script src="app.js"></script>
 </body>
 
