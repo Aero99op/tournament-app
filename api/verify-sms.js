@@ -1,22 +1,52 @@
 // Serverless Webhook Endpoint for Bank SMS & PhonePe App Notification Auto-Verification
 // Works on Vercel Serverless & Cloudflare Pages Edge Runtime (Zero dependencies, pure Web Standards)
 
-const SUPABASE_URL = "https://vufeeywjdrxxxdkwwkzx.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1ZmVleXdqZHJ4eHhka3d3a3p4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjI1ODQsImV4cCI6MjEwMjUzODU4NH0.kKTxCwYDaDuVEcanoEn33F_et3RCfHTyIlZyBqq_XNs";
+const SUPABASE_URL = process.env.SUPABASE_URL || "https://vufeeywjdrxxxdkwwkzx.supabase.co";
+const SUPABASE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1ZmVleXdqZHJ4eHhka3d3a3p4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjI1ODQsImV4cCI6MjEwMjUzODU4NH0.kKTxCwYDaDuVEcanoEn33F_et3RCfHTyIlZyBqq_XNs";
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function getTourneyEntryFee(t) {
+  if (t.entry_fee !== undefined && t.entry_fee !== null) return Number(t.entry_fee) || 0;
+  return Number(t.placement_points?._meta?.entryFee || 0);
+}
+
+function getVerifiedAlerts(t) {
+  if (Array.isArray(t.placement_points?._meta?.verifiedAlerts)) {
+    return t.placement_points._meta.verifiedAlerts;
+  }
+  if (Array.isArray(t.verifiedAlerts)) {
+    return t.verifiedAlerts;
+  }
+  return [];
+}
+
+function attachVerifiedAlerts(t, alerts) {
+  const pts = Object.assign({}, t.placement_points || {});
+  pts._meta = Object.assign({}, pts._meta || {}, { verifiedAlerts: alerts.slice(-200) });
+  return pts;
+}
 
 export default async function handler(req, res) {
-  // Enable CORS
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
+    'X-Requested-With, Accept, Content-Type, Authorization, X-Secret-Key'
   );
 
   if (req.method === 'OPTIONS') {
-    res.status(200).end();
-    return;
+    return res.status(200).end();
   }
 
   if (req.method === 'GET') {
@@ -32,15 +62,25 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = req.body || {};
-    const rawText = body.sms || body.notification || body.message || body.text || body.body || (typeof body === 'string' ? body : '');
-    const secretKey = body.secret || req.headers['x-secret-key'] || '';
-
-    // Simple optional security key
-    const EXPECTED_SECRET = process.env.VTX_SMS_SECRET || 'VTX_AUTO_VERIFY_2026';
-    if (secretKey && secretKey !== EXPECTED_SECRET) {
-      return res.status(401).json({ error: 'Unauthorized secret key' });
+    const EXPECTED_SECRET = process.env.VTX_SMS_SECRET;
+    if (!EXPECTED_SECRET) {
+      return res.status(503).json({
+        error: 'Webhook secret (VTX_SMS_SECRET) is not configured on the server.'
+      });
     }
+
+    const body = req.body || {};
+    const authHeader = req.headers.authorization || '';
+    const bearerSecret = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const secretKey = String(body.secret || req.headers['x-secret-key'] || bearerSecret || '').trim();
+
+    if (!secretKey || !safeEqual(secretKey, EXPECTED_SECRET)) {
+      return res.status(401).json({ error: 'Unauthorized: missing or invalid webhook secret key' });
+    }
+
+    const rawText = String(
+      body.sms || body.notification || body.message || body.text || body.body || (typeof body === 'string' ? body : '')
+    ).trim();
 
     if (!rawText) {
       return res.status(400).json({ error: 'Missing text in payload (e.g. { sms: "..." })' });
@@ -58,112 +98,144 @@ export default async function handler(req, res) {
     const trMatch = rawText.match(trRegex);
     const trCode = trMatch ? ("VTX" + trMatch[1]) : null;
 
-    // 3. Amount Extraction Regex (Handles: "₹50", "Rs 50", "50.00 received", "credited with Rs 50")
+    // 3. Amount Extraction Regex
     const amtRegex = /(?:Rs\.?|INR|₹|credited\s*(?:by|with)?\s*(?:Rs\.?|INR|₹)?)\s*([0-9]+(?:\.[0-9]{1,2})?)/i;
     const amtMatch = rawText.match(amtRegex);
     const amount = amtMatch ? parseFloat(amtMatch[1]) : 0;
 
+    if (!utr && !trCode && amount <= 0) {
+      return res.status(400).json({ error: 'No recognizable UTR, VTX reference code, or payment amount found in text.' });
+    }
+
     // 4. Search and Auto-Update Supabase Database directly
     let matchedSquad = null;
     let matchedTourney = null;
+    let dbUpdated = false;
 
-    try {
-      const getRes = await fetch(`${SUPABASE_URL}/rest/v1/tournaments?select=*`, {
-        headers: {
-          "apikey": SUPABASE_ANON_KEY,
-          "Authorization": `Bearer ${SUPABASE_ANON_KEY}`
-        }
-      });
-      const tournaments = await getRes.json();
+    const getRes = await fetch(`${SUPABASE_URL}/rest/v1/tournaments?select=*`, {
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": `Bearer ${SUPABASE_KEY}`
+      }
+    });
 
-      if (Array.isArray(tournaments)) {
-        for (const t of tournaments) {
-          if (Array.isArray(t.teams)) {
-            let modified = false;
-            
-            // Priority 1: Exact Unique NPCI trCode Match
-            if (trCode) {
-              for (const tm of t.teams) {
-                if (tm.trCode && String(tm.trCode).toLowerCase().replace(/[^a-z0-9]/g, '') === String(trCode).toLowerCase().replace(/[^a-z0-9]/g, '')) {
-                  tm.paymentStatus = "APPROVED";
-                  tm.autoVerified = true;
-                  tm.verifiedAt = new Date().toISOString();
-                  tm.verifiedAmount = amount || tm.paymentAmount || 50;
-                  if (utr && !tm.utr) tm.utr = utr;
-                  matchedSquad = tm;
-                  matchedTourney = t;
-                  modified = true;
-                  break;
-                }
-              }
-            }
+    if (!getRes.ok) {
+      return res.status(502).json({ error: 'Failed to read tournaments from Supabase', status: getRes.status });
+    }
 
-            // Priority 2: Exact 12-digit UTR Match
-            if (!modified && utr) {
-              for (const tm of t.teams) {
-                if (tm.utr && String(tm.utr).trim() === String(utr).trim()) {
-                  tm.paymentStatus = "APPROVED";
-                  tm.autoVerified = true;
-                  tm.verifiedAt = new Date().toISOString();
-                  tm.verifiedAmount = amount || tm.paymentAmount || 50;
-                  matchedSquad = tm;
-                  matchedTourney = t;
-                  modified = true;
-                  break;
-                }
-              }
-            }
+    const tournaments = await getRes.json();
 
-            // Priority 3: PhonePe Instant Notification Amount Match for oldest pending squad
-            if (!modified && amount > 0) {
-              const pendingSquad = t.teams.find(tm => tm.paymentStatus === "PENDING");
-              if (pendingSquad) {
-                pendingSquad.paymentStatus = "APPROVED";
-                pendingSquad.autoVerified = true;
-                pendingSquad.verifiedAt = new Date().toISOString();
-                pendingSquad.verifiedAmount = amount;
-                if (utr && !pendingSquad.utr) pendingSquad.utr = utr;
-                matchedSquad = pendingSquad;
-                matchedTourney = t;
-                modified = true;
-              }
-            }
+    if (Array.isArray(tournaments)) {
+      for (const t of tournaments) {
+        if (!Array.isArray(t.teams)) continue;
 
-            t.verifiedAlerts = Array.isArray(t.verifiedAlerts) ? t.verifiedAlerts : [];
-            if (utr && !t.verifiedAlerts.some(a => a.utr === utr)) {
-              t.verifiedAlerts.push({ utr: utr, amount: amount, rawText: rawText, timestamp: new Date().toISOString() });
-              modified = true;
-            }
+        let squadMatchedHere = false;
+        const tourneyFee = getTourneyEntryFee(t);
 
-            if (modified) {
-              await fetch(`${SUPABASE_URL}/rest/v1/tournaments?id=eq.${t.id}`, {
-                method: "PATCH",
-                headers: {
-                  "apikey": SUPABASE_ANON_KEY,
-                  "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
-                  "Content-Type": "application/json",
-                  "Prefer": "return=minimal"
-                },
-                body: JSON.stringify({ teams: t.teams, verifiedAlerts: t.verifiedAlerts })
-              });
+        // Priority 1: Exact Unique NPCI trCode Match
+        if (trCode) {
+          const normTr = String(trCode).toLowerCase().replace(/[^a-z0-9]/g, '');
+          for (const tm of t.teams) {
+            if (tm.paymentStatus === "PENDING" && tm.trCode &&
+                String(tm.trCode).toLowerCase().replace(/[^a-z0-9]/g, '') === normTr) {
+              const expectedFee = Number(tm.paymentAmount || tourneyFee || 0);
+              if (amount > 0 && expectedFee > 0 && amount < expectedFee) continue;
+              tm.paymentStatus = "APPROVED";
+              tm.autoVerified = true;
+              tm.verifiedAt = new Date().toISOString();
+              tm.verifiedAmount = amount || expectedFee;
+              if (utr && !tm.utr) tm.utr = utr;
+              matchedSquad = tm;
+              matchedTourney = t;
+              squadMatchedHere = true;
               break;
             }
           }
         }
+
+        // Priority 2: Exact 12-digit UTR Match
+        if (!squadMatchedHere && utr) {
+          for (const tm of t.teams) {
+            if (tm.paymentStatus === "PENDING" && tm.utr && String(tm.utr).trim() === String(utr).trim()) {
+              const expectedFee = Number(tm.paymentAmount || tourneyFee || 0);
+              if (amount > 0 && expectedFee > 0 && amount < expectedFee) continue;
+              tm.paymentStatus = "APPROVED";
+              tm.autoVerified = true;
+              tm.verifiedAt = new Date().toISOString();
+              tm.verifiedAmount = amount || expectedFee;
+              matchedSquad = tm;
+              matchedTourney = t;
+              squadMatchedHere = true;
+              break;
+            }
+          }
+        }
+
+        // Priority 3: Strict Amount Match for oldest pending squad ONLY when entry fee matches exactly
+        if (!squadMatchedHere && amount > 0 && (utr || trCode)) {
+          const pendingSquad = t.teams.find(tm => {
+            if (tm.paymentStatus !== "PENDING") return false;
+            const expectedFee = Number(tm.paymentAmount || tourneyFee || 0);
+            return expectedFee > 0 && expectedFee === amount;
+          });
+          if (pendingSquad) {
+            pendingSquad.paymentStatus = "APPROVED";
+            pendingSquad.autoVerified = true;
+            pendingSquad.verifiedAt = new Date().toISOString();
+            pendingSquad.verifiedAmount = amount;
+            if (utr && !pendingSquad.utr) pendingSquad.utr = utr;
+            matchedSquad = pendingSquad;
+            matchedTourney = t;
+            squadMatchedHere = true;
+          }
+        }
+
+        // Persist verified alert inside placement_points._meta.verifiedAlerts when matched or UTR recorded on paid tourneys
+        const isPaid = (t.entry_type || t.placement_points?._meta?.entryType) === "PAID";
+        const alerts = getVerifiedAlerts(t);
+        let alertAdded = false;
+        if (utr && (squadMatchedHere || isPaid) && !alerts.some(a => a.utr === utr)) {
+          alerts.push({
+            utr,
+            amount,
+            source: "SMS_Webhook",
+            timestamp: new Date().toISOString()
+          });
+          alertAdded = true;
+        }
+
+        if (squadMatchedHere || alertAdded) {
+          const updatedPts = attachVerifiedAlerts(t, alerts);
+          const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/tournaments?id=eq.${encodeURIComponent(String(t.id))}`, {
+            method: "PATCH",
+            headers: {
+              "apikey": SUPABASE_KEY,
+              "Authorization": `Bearer ${SUPABASE_KEY}`,
+              "Content-Type": "application/json",
+              "Prefer": "return=minimal"
+            },
+            body: JSON.stringify({ teams: t.teams, placement_points: updatedPts })
+          });
+          if (!patchRes.ok) {
+            console.error("Supabase PATCH failed in verify-sms:", patchRes.status, await patchRes.text());
+          } else {
+            dbUpdated = true;
+          }
+          if (squadMatchedHere) break;
+        }
       }
-    } catch (dbErr) {
-      console.warn("Supabase direct update note:", dbErr);
     }
 
     return res.status(200).json({
       success: true,
       action: 'NOTIFICATION_VERIFIED',
       utr: utr || 'PHONEPE_INSTANT_ALERT',
+      trCode: trCode,
       amount: amount,
-      matched: matchedSquad ? true : false,
+      matched: Boolean(matchedSquad),
+      dbUpdated,
       squadName: matchedSquad ? matchedSquad.name : null,
       tourneyTitle: matchedTourney ? matchedTourney.title : null,
-      rawText: rawText,
       verifiedAt: new Date().toISOString()
     });
   } catch (error) {

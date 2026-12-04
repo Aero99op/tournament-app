@@ -2,10 +2,12 @@
   "name": "vortex-esports-os",
   "version": "1.0.0",
   "description": "Next-Gen Esports Tournament Operating System",
+  "type": "module",
   "main": "app.js",
   "scripts": {
     "dev": "npx serve .",
-    "start": "npx serve ."
+    "start": "npx serve .",
+    "test": "node --test tests/run-tests.mjs"
   },
   "keywords": [
     "esports",
