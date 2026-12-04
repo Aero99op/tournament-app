@@ -14,7 +14,7 @@ import {
   hashOtp,
   verifyCsrfOrigin,
   getClientIp
-} from '../_lib/security.js';
+} from '../security.js';
 
 const ipWindowMap = new Map();
 

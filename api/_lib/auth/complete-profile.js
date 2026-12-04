@@ -19,7 +19,7 @@ import {
   getSessionUser,
   verifyCsrfOrigin,
   sanitizeText
-} from '../_lib/security.js';
+} from '../security.js';
 
 export default async function handler(req, res) {
   applySecurityHeaders(res);

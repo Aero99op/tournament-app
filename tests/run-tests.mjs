@@ -4,15 +4,17 @@ import assert from 'node:assert/strict';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
 process.env.SESSION_SECRET = 'test-super-secret-signing-key-32bytes';
 
-import otpSendHandler from '../api/auth/otp-send.js';
-import otpVerifyHandler from '../api/auth/otp-verify.js';
-import completeProfileHandler from '../api/auth/complete-profile.js';
-import meHandler from '../api/auth/me.js';
-import logoutHandler from '../api/auth/logout.js';
+import authActionHandler from '../api/auth/[action].js';
 import googleAuthHandler from '../api/auth/google.js';
 import tournamentsHandler from '../api/tournaments.js';
 import registerSquadHandler from '../api/register-squad.js';
 import scanGmailHandler from '../api/scan-gmail-payments.js';
+
+const otpSendHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/otp-send', query: { ...(req.query || {}), action: 'otp-send' } }, res);
+const otpVerifyHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/otp-verify', query: { ...(req.query || {}), action: 'otp-verify' } }, res);
+const completeProfileHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/complete-profile', query: { ...(req.query || {}), action: 'complete-profile' } }, res);
+const meHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/me', query: { ...(req.query || {}), action: 'me' } }, res);
+const logoutHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/logout', query: { ...(req.query || {}), action: 'logout' } }, res);
 
 function createReq({
   method = 'GET',
