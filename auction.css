@@ -1510,6 +1510,18 @@ button:disabled {
   }
 }
 
+.auc-custom-bid-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.auc-custom-bid-input {
+  width: 145px;
+  padding: 10px 12px;
+  font-weight: 700;
+}
+
 /* TOASTS */
 .auc-toast-container {
   position: fixed;
@@ -1542,39 +1554,184 @@ button:disabled {
 @media (max-width: 900px) {
   .auc-round-table-stage {
     grid-template-columns: 1fr;
-    padding: 14px 12px;
-  }
-  .auc-table-seats {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    padding: 12px 10px;
+    gap: 8px;
   }
   .auc-center-pedestal {
-    order: -1;
+    order: -2;
+  }
+  .auc-table-seats {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 8px;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+  }
+  .auc-seat-pod {
+    min-width: 138px;
+    flex-shrink: 0;
+    padding: 7px 9px;
   }
   .auc-seats-left .auc-seat-pod.active-bidder,
   .auc-seats-right .auc-seat-pod.active-bidder {
-    transform: scale(1.02);
+    transform: translateY(-2px) scale(1.02);
   }
   .auc-owner-metrics {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, 1fr);
   }
   .auc-form-row-4 {
     grid-template-columns: repeat(2, 1fr);
   }
 }
 
-@media (max-width: 640px) {
-  .auc-main {
-    padding: 14px 12px 48px;
+@media (max-width: 768px) {
+  .auc-header {
+    padding: 8px 12px;
+    gap: 8px;
   }
-  .auc-bid-telemetry,
+  .auc-brand-crest {
+    width: 32px;
+    height: 32px;
+  }
+  .auc-brand-title {
+    font-size: 13px;
+  }
+  .auc-brand-sub {
+    display: none;
+  }
+  .auc-main {
+    padding: 10px 10px 44px;
+  }
+  body[data-portal="owner"] .auc-main {
+    padding-bottom: 185px;
+  }
+  .auc-table-topbar {
+    padding: 8px 12px;
+  }
+  .auc-timer-val {
+    font-size: 16px;
+  }
+  .auc-table-felt-rim .auc-spotlight {
+    padding: 12px 10px;
+  }
+  .auc-spotlight-idle {
+    padding: 18px 8px;
+  }
+  .auc-player-identity {
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .auc-player-avatar {
+    width: 46px;
+    height: 46px;
+    font-size: 20px;
+    border-radius: 10px;
+  }
+  .auc-player-name {
+    font-size: 18px;
+  }
+  .auc-player-sub {
+    font-size: 11px;
+    gap: 4px;
+  }
+  /* Keep Base / Current / Next Bid on ONE tight horizontal row on mobile */
+  .auc-bid-telemetry {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .auc-telemetry-box {
+    padding: 8px 6px;
+  }
+  .t-label {
+    font-size: 9px;
+  }
+  .t-val {
+    font-size: 14px;
+  }
+  .t-sub {
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .auc-reactions-bar {
+    padding: 8px 10px;
+  }
+  .auc-react-label {
+    display: none;
+  }
+  .auc-react-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  /* Fixed bottom thumb-zone Owner Bid Console so Player Table + Controls fit ONE mobile screen */
+  body[data-portal="owner"] .auc-owner-deck {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 65;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: rgba(7, 13, 20, 0.97);
+    backdrop-filter: blur(14px);
+    border-top: 2px solid rgba(16, 185, 129, 0.7);
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.75);
+  }
+  body[data-portal="owner"] .auc-owner-deck-header {
+    display: none;
+  }
+  body[data-portal="owner"] .auc-owner-metrics {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  body[data-portal="owner"] .auc-owner-metrics .om-item:nth-child(3),
+  body[data-portal="owner"] .auc-owner-metrics .om-item:nth-child(5) {
+    display: none;
+  }
+  body[data-portal="owner"] .om-item {
+    padding: 5px 7px;
+  }
+  body[data-portal="owner"] .om-item span {
+    font-size: 8px;
+  }
+  body[data-portal="owner"] .om-item strong {
+    font-size: 12px;
+  }
+  .auc-owner-action-row {
+    gap: 6px;
+  }
+  .auc-btn-bid-primary {
+    flex: 1 1 auto;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .auc-custom-bid-box {
+    flex: 1 1 100%;
+    display: flex;
+  }
+  .auc-custom-bid-input {
+    flex: 1;
+    width: auto;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .auc-bid-guard-reason {
+    font-size: 11px;
+    width: 100%;
+  }
   .auc-form-row-2,
   .auc-form-row-3,
   .auc-form-row-4 {
     grid-template-columns: 1fr;
   }
-  .auc-player-name {
-    font-size: 22px;
+  .auc-toast-container {
+    bottom: 185px;
+    right: 10px;
+    left: 10px;
   }
 }
+
 

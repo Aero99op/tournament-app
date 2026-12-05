@@ -392,7 +392,7 @@ export function resolveTimerIfElapsed(auction, nowMs = Date.now()) {
   return { changed: true, auction };
 }
 
-export function placeTeamBid(auction, teamId, nowMs = Date.now()) {
+export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount = null) {
   const config = normalizeConfig(auction.config);
   const teams = Array.isArray(auction.teams) ? auction.teams : [];
   const players = Array.isArray(auction.players) ? auction.players : [];
@@ -421,7 +421,25 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now()) {
   }
 
   const stepInfo = getBidStepInfo(live, currentPlayer, config);
-  const nextBid = stepInfo.nextBidAmount;
+  const minValidBid = stepInfo.nextBidAmount;
+  let nextBid = minValidBid;
+  let isCustomJump = false;
+
+  if (customAmount !== null && customAmount !== undefined && String(customAmount).trim() !== '') {
+    const parsed = Math.floor(Number(customAmount));
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return { ok: false, status: 400, error: 'Please enter a valid numeric custom bid amount.' };
+    }
+    if (parsed < minValidBid) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Custom bid must be at least ${minValidBid.toLocaleString()} PTS.`
+      };
+    }
+    nextBid = parsed;
+    isCustomJump = parsed > minValidBid;
+  }
 
   if (nextBid > metrics.maxPermittedBid) {
     return {
@@ -441,6 +459,7 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now()) {
       teamTag: team.tag || team.name.slice(0, 4).toUpperCase(),
       teamColor: team.color || '#22d3ee',
       amount: nextBid,
+      note: isCustomJump ? 'CUSTOM BID' : undefined,
       at: new Date(nowMs).toISOString()
     },
     ...(Array.isArray(live.bidHistory) ? live.bidHistory.slice(0, 29) : [])
@@ -449,7 +468,7 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now()) {
   const remainingMs = live.roundEndsAt ? Math.max(0, new Date(live.roundEndsAt).getTime() - nowMs) : 0;
   const resetMs = Math.max(remainingMs, config.bidIncrementResetSec * 1000);
   live.roundEndsAt = new Date(nowMs + resetMs).toISOString();
-  live.lastEventMsg = `${team.name} bids ${nextBid.toLocaleString()} PTS for ${currentPlayer?.name || 'player'}.`;
+  live.lastEventMsg = `${team.name} ${isCustomJump ? 'custom bids' : 'bids'} ${nextBid.toLocaleString()} PTS for ${currentPlayer?.name || 'player'}.`;
   auction.live_state = live;
 
   return { ok: true, amount: nextBid };

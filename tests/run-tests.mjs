@@ -811,18 +811,46 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
     assert.equal(bidDhu1.statusCode, 200);
     assert.equal(bidDhu1.body.amount, 2500);
 
+    // Custom bid below minimum step (3000) rejected
+    const badCustomLow = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: phxCookie },
+        body: { action: 'place-bid', auctionId: aucId, customAmount: 2700 }
+      }),
+      badCustomLow
+    );
+    assert.equal(badCustomLow.statusCode, 400);
+
+    // Custom bid exceeding Mandatory Reserve cap (54,000 max) rejected
+    const badCustomReserve = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: phxCookie },
+        body: { action: 'place-bid', auctionId: aucId, customAmount: 56000 }
+      }),
+      badCustomReserve
+    );
+    assert.equal(badCustomReserve.statusCode, 400);
+
+    // Valid custom jump bid to 3,500 PTS
     const bidPhx2 = createRes();
     await auctionHandler(
       createReq({
         method: 'POST',
         url: '/api/auction',
         headers: { cookie: phxCookie },
-        body: { action: 'place-bid', auctionId: aucId }
+        body: { action: 'place-bid', auctionId: aucId, customAmount: 3500 }
       }),
       bidPhx2
     );
     assert.equal(bidPhx2.statusCode, 200);
-    assert.equal(bidPhx2.body.amount, 3000);
+    assert.equal(bidPhx2.body.amount, 3500);
+    assert.equal(bidPhx2.body.auction.liveState.bidHistory[0].note, 'CUSTOM BID');
 
     // 7. Management clicks NEXT_PLAYER (or timer expires) -> Released_Star enters RTM_PENDING for Team Dhurandhar!
     const triggerRtm = createRes();

@@ -470,7 +470,8 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Select a franchise to place a bid.' });
       }
 
-      const bidResult = placeTeamBid(auction, actingTeamId, Date.now());
+      const rawCustomAmount = body.customAmount !== undefined ? body.customAmount : body.amount;
+      const bidResult = placeTeamBid(auction, actingTeamId, Date.now(), rawCustomAmount);
       if (!bidResult.ok) {
         if (bidResult.settled || timerCheck.changed) {
           auction = await persistAuction(auction, supabaseKey);

@@ -785,6 +785,8 @@
     document.getElementById('auc-deck-rtm').textContent = `${activeTeam.rtmCardsRemaining} LEFT`;
 
     const bidBtn = document.getElementById('btn-place-bid');
+    const customIn = document.getElementById('input-custom-bid');
+    const customBtn = document.getElementById('btn-place-custom-bid');
     const guardEl = document.getElementById('auc-bid-guard-msg');
     const nextBid = Number(live.nextBidAmount) || 0;
 
@@ -802,8 +804,17 @@
     if (bidBtn) {
       bidBtn.disabled = Boolean(guardReason);
       bidBtn.textContent = live.isOpeningBid
-        ? `BID OPENING BASE (${fmtPts(nextBid)})`
-        : `BID NOW (+${Number(live.nextBidIncrement || 0).toLocaleString()} → ${fmtPts(nextBid)})`;
+        ? `BID BASE (${fmtPts(nextBid)})`
+        : `+${Number(live.nextBidIncrement || 0).toLocaleString()} → ${fmtPts(nextBid)}`;
+    }
+    if (customIn) {
+      customIn.min = String(nextBid);
+      customIn.max = String(activeTeam.maxPermittedBid);
+      customIn.placeholder = `Min ${Number(nextBid).toLocaleString()} PTS`;
+      customIn.disabled = Boolean(guardReason);
+    }
+    if (customBtn) {
+      customBtn.disabled = Boolean(guardReason);
     }
     if (guardEl) {
       guardEl.textContent = guardReason;
@@ -1370,23 +1381,45 @@
       }
     });
 
-    // Place Bid
-    document.getElementById('btn-place-bid')?.addEventListener('click', async () => {
+    // Place Standard or Custom Bid
+    const submitTeamBid = async (useCustom = false) => {
       if (!currentAuction) return;
       const role = currentAuction.viewerRole;
       const teamId =
         role === 'owner'
           ? currentAuction.claimedTeamId
           : document.getElementById('auc-mgmt-team-select')?.value || '';
+      const payload = {
+        action: 'place-bid',
+        auctionId: currentAuction.id,
+        teamId
+      };
+      if (useCustom) {
+        const raw = document.getElementById('input-custom-bid')?.value;
+        if (raw === undefined || String(raw).trim() === '') {
+          showToast('Enter a custom bid amount first.');
+          return;
+        }
+        payload.customAmount = Number(raw);
+      }
       try {
-        await apiPostAuction({
-          action: 'place-bid',
-          auctionId: currentAuction.id,
-          teamId
-        });
+        await apiPostAuction(payload);
+        if (useCustom) {
+          const inp = document.getElementById('input-custom-bid');
+          if (inp) inp.value = '';
+        }
         renderAll();
       } catch (err) {
         showToast(err.message);
+      }
+    };
+
+    document.getElementById('btn-place-bid')?.addEventListener('click', () => submitTeamBid(false));
+    document.getElementById('btn-place-custom-bid')?.addEventListener('click', () => submitTeamBid(true));
+    document.getElementById('input-custom-bid')?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        submitTeamBid(true);
       }
     });
 
