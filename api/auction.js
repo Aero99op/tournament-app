@@ -289,8 +289,8 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Management password is required.' });
       }
 
-      const masterPass = process.env.AUCTION_ADMIN_PASSWORD || '';
-      if (masterPass && safeEqual(password, masterPass)) {
+      const masterPass = String(process.env.AUCTION_ADMIN_PASSWORD || '').trim();
+      if (masterPass && (safeEqual(password, masterPass) || safeEqual(password.trim(), masterPass))) {
         const token = signToken({ purpose: 'auction_mgmt', auctionId: '*' }, 60 * 60 * 12);
         appendCookie(res, buildCookie('vtx_auc_mgmt', token, 60 * 60 * 12, isSecure, '/'));
         return res.status(200).json({ success: true, viewerRole: 'management', scope: '*' });
@@ -317,16 +317,18 @@ export default async function handler(req, res) {
     // 3. Create New Auction (Management-protected)
     if (action === 'create-auction') {
       const ctx = getAuctionAuthContext(req, '*');
-      const masterPass = process.env.AUCTION_ADMIN_PASSWORD || '';
+      const masterPass = String(process.env.AUCTION_ADMIN_PASSWORD || '').trim();
       const suppliedMgmtPass = String(body.managementPassword || body.adminPassword || '');
 
       let isAuthorizedMgmt = ctx.role === 'management';
       if (!isAuthorizedMgmt && masterPass) {
-        if (suppliedMgmtPass && safeEqual(suppliedMgmtPass, masterPass)) {
+        if (suppliedMgmtPass && (safeEqual(suppliedMgmtPass, masterPass) || safeEqual(suppliedMgmtPass.trim(), masterPass))) {
           isAuthorizedMgmt = true;
         } else {
           checkPasswordRateLimit(ipHash, true);
-          return res.status(403).json({ error: 'Valid Master Management Password is required to create an auction.' });
+          return res.status(403).json({
+            error: 'Enter the exact AUCTION_ADMIN_PASSWORD configured in Vercel (or unlock Management first) to create an auction.'
+          });
         }
       }
 

@@ -3,6 +3,7 @@
 
 (() => {
   let currentAuction = null;
+  let globalViewerRole = 'audience';
   let auctionSummaries = [];
   let hasMasterEnvPassword = false;
   let activePoolTab = 'QUEUE';
@@ -95,9 +96,11 @@
       hasMasterEnvPassword = Boolean(data.hasMasterEnvPassword);
       if (data.auction) {
         currentAuction = data.auction;
+        globalViewerRole = data.auction.viewerRole || data.viewerRole || 'audience';
         setUrlAuctionId(currentAuction.id);
       } else {
         currentAuction = null;
+        globalViewerRole = data.viewerRole || 'audience';
       }
       renderAll();
     } catch (err) {
@@ -133,10 +136,15 @@
         statusPill.textContent = 'NO ROOM';
       }
       if (roleBadge) {
-        roleBadge.className = 'auc-role-badge audience';
-        roleBadge.textContent = 'AUDIENCE';
+        if (globalViewerRole === 'management') {
+          roleBadge.className = 'auc-role-badge management';
+          roleBadge.textContent = 'MANAGEMENT';
+        } else {
+          roleBadge.className = 'auc-role-badge audience';
+          roleBadge.textContent = 'AUDIENCE';
+        }
       }
-      if (logoutBtn) logoutBtn.style.display = 'none';
+      if (logoutBtn) logoutBtn.style.display = globalViewerRole === 'management' ? 'inline-flex' : 'none';
       if (copyBtn) copyBtn.style.display = 'none';
       return;
     }
@@ -689,12 +697,12 @@
     const lblPass = document.getElementById('lbl-create-pass');
     const passIn = document.getElementById('input-create-pass');
     if (lblPass && passIn) {
-      if (currentAuction?.viewerRole === 'management') {
+      if (globalViewerRole === 'management' || currentAuction?.viewerRole === 'management') {
         lblPass.textContent = 'Set Room Management Password (Optional)';
-        passIn.placeholder = 'Optional custom room passcode';
+        passIn.placeholder = 'Optional room passcode (Master password already unlocked)';
       } else if (hasMasterEnvPassword) {
-        lblPass.textContent = 'Master Management Password *';
-        passIn.placeholder = 'Enter deployment Master Password';
+        lblPass.textContent = 'Master Management Password (AUCTION_ADMIN_PASSWORD) *';
+        passIn.placeholder = 'Enter exact AUCTION_ADMIN_PASSWORD from Vercel';
       } else {
         lblPass.textContent = 'Set Management Password * (Min 6 chars)';
         passIn.placeholder = 'Protects this auction from unauthorized edits';
