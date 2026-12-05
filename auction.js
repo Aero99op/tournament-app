@@ -13,6 +13,16 @@
   let clockTimer = null;
   let timerExpirySyncedForLot = '';
   let rulesFormPopulatedId = '';
+  let soundEnabled = true;
+  let audioCtx = null;
+  let trackedAuctionId = '';
+  let prevLotPlayerId = '';
+  let prevBidSig = '';
+  let prevPhase = '';
+  let prevPlayerStatuses = new Map();
+  let seenReactionIds = new Set();
+  let gavelOverlayTimer = null;
+  let lastCountdownTickSec = -1;
 
   function escapeHtml(val) {
     return String(val ?? '')
@@ -177,6 +187,233 @@
     }
   }
 
+  function ensureAudioCtx() {
+    if (!soundEnabled || typeof window === 'undefined') return null;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) {
+      try {
+        audioCtx = new Ctx();
+      } catch (e) {
+        return null;
+      }
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playTone(ctx, freq, startOffset, duration, type = 'sine', peakGain = 0.08, endFreq = null) {
+    try {
+      const now = ctx.currentTime + startOffset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + duration);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peakGain, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch (e) {}
+  }
+
+  function playAuctionSound(kind) {
+    if (!soundEnabled) return;
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+
+    if (kind === 'present') {
+      // Classy ascending broadcast chord
+      playTone(ctx, 440, 0, 0.16, 'triangle', 0.07);
+      playTone(ctx, 554.37, 0.07, 0.18, 'triangle', 0.07);
+      playTone(ctx, 659.25, 0.14, 0.28, 'sine', 0.085);
+    } else if (kind === 'bid') {
+      // Crisp wooden paddle tap + chime
+      playTone(ctx, 210, 0, 0.06, 'triangle', 0.09, 95);
+      playTone(ctx, 880, 0.02, 0.14, 'sine', 0.065);
+    } else if (kind === 'tick') {
+      playTone(ctx, 740, 0, 0.045, 'sine', 0.035);
+    } else if (kind === 'rtm') {
+      playTone(ctx, 523.25, 0, 0.16, 'sawtooth', 0.045);
+      playTone(ctx, 783.99, 0.12, 0.28, 'triangle', 0.07);
+    } else if (kind === 'sold') {
+      // Heavy double gavel knock + triumphant gold chord
+      playTone(ctx, 160, 0, 0.11, 'triangle', 0.14, 58);
+      playTone(ctx, 150, 0.16, 0.13, 'triangle', 0.16, 52);
+      playTone(ctx, 523.25, 0.2, 0.42, 'sine', 0.075);
+      playTone(ctx, 659.25, 0.24, 0.44, 'sine', 0.075);
+      playTone(ctx, 783.99, 0.28, 0.52, 'sine', 0.08);
+    } else if (kind === 'unsold') {
+      playTone(ctx, 180, 0, 0.14, 'triangle', 0.09, 85);
+      playTone(ctx, 220, 0.1, 0.22, 'sine', 0.045, 165);
+    }
+  }
+
+  function spawnFloatingEmoji(emoji) {
+    const layer = document.getElementById('auc-floating-reactions');
+    if (!layer) return;
+    const node = document.createElement('span');
+    node.className = 'auc-float-emoji';
+    node.textContent = emoji;
+    const leftPct = 10 + Math.random() * 80;
+    node.style.left = `${leftPct.toFixed(1)}%`;
+    layer.appendChild(node);
+    setTimeout(() => node.remove(), 2500);
+  }
+
+  function showGavelStamp(isSold, title, subtitle, badgeText) {
+    const overlay = document.getElementById('auc-gavel-overlay');
+    const card = document.getElementById('auc-gavel-card');
+    const badge = document.getElementById('auc-gavel-badge');
+    const titleEl = document.getElementById('auc-gavel-title');
+    const subEl = document.getElementById('auc-gavel-sub');
+    if (!overlay || !card) return;
+
+    card.classList.toggle('unsold', !isSold);
+    if (badge) badge.textContent = badgeText || (isSold ? 'HAMMER SOLD' : 'UNSOLD');
+    if (titleEl) titleEl.textContent = title || '';
+    if (subEl) subEl.textContent = subtitle || '';
+
+    overlay.classList.add('show');
+    if (gavelOverlayTimer) clearTimeout(gavelOverlayTimer);
+    gavelOverlayTimer = setTimeout(() => {
+      overlay.classList.remove('show');
+    }, 2700);
+  }
+
+  function triggerAnimClass(el, clsName) {
+    if (!el) return;
+    el.classList.remove(clsName);
+    void el.offsetWidth;
+    el.classList.add(clsName);
+  }
+
+  function renderTableSeats() {
+    const leftBox = document.getElementById('auc-table-seats-left');
+    const rightBox = document.getElementById('auc-table-seats-right');
+    if (!leftBox || !rightBox || !currentAuction) return;
+
+    const teams = currentAuction.teams || [];
+    const cfg = currentAuction.config || {};
+    const live = currentAuction.liveState || {};
+
+    if (teams.length === 0) {
+      leftBox.innerHTML = '<div class="auc-seat-pod"><span style="font-size:11px; color:#64748b;">Waiting for franchises...</span></div>';
+      rightBox.innerHTML = '<div class="auc-seat-pod"><span style="font-size:11px; color:#64748b;">No seats occupied</span></div>';
+      return;
+    }
+
+    const leftTeams = [];
+    const rightTeams = [];
+    teams.forEach((t, idx) => {
+      if (idx % 2 === 0) leftTeams.push(t);
+      else rightTeams.push(t);
+    });
+
+    const buildSeatHtml = (t) => {
+      const isActiveBidder = live.highestTeamId === t.id && (live.phase === 'BIDDING' || live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL');
+      const isYours = currentAuction.viewerRole === 'owner' && currentAuction.claimedTeamId === t.id;
+      const isFull = Number(t.openSlots) <= 0;
+      const cls = ['auc-seat-pod', isActiveBidder ? 'active-bidder' : '', isYours ? 'is-yours' : '', isFull ? 'is-full' : '']
+        .filter(Boolean)
+        .join(' ');
+
+      return `
+        <div class="${cls}">
+          <div class="auc-seat-top">
+            <div class="auc-seat-tag-wrap">
+              <span class="auc-seat-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>
+              <span class="auc-seat-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
+            </div>
+            <span class="auc-pill-muted" style="padding:2px 6px; font-size:9px;">${escapeHtml(t.tag)}</span>
+          </div>
+          <div class="auc-seat-meta">
+            <strong>${Number(t.purseRemaining || 0).toLocaleString()}</strong>
+            <span>${t.filledSlots}/${Number(cfg.squadSize)} • ${t.rtmCardsRemaining} RTM</span>
+          </div>
+          <div class="auc-seat-paddle">PADDLE UP • ${fmtPts(live.currentBid)}</div>
+        </div>`;
+    };
+
+    leftBox.innerHTML = leftTeams.map(buildSeatHtml).join('');
+    rightBox.innerHTML = rightTeams.map(buildSeatHtml).join('');
+  }
+
+  function processBroadcastEffects() {
+    if (!currentAuction) return;
+    const live = currentAuction.liveState || {};
+    const players = currentAuction.players || [];
+    const curId = live.currentPlayerId || '';
+    const bidSig = `${curId}:${live.currentBid || 0}:${live.highestTeamId || ''}`;
+    const phase = live.phase || 'IDLE';
+
+    // First snapshot for this auction room — initialize baselines silently
+    if (trackedAuctionId !== currentAuction.id) {
+      trackedAuctionId = currentAuction.id;
+      prevLotPlayerId = curId;
+      prevBidSig = bidSig;
+      prevPhase = phase;
+      prevPlayerStatuses = new Map(players.map((p) => [p.id, p.status]));
+      seenReactionIds = new Set((live.reactions || []).map((r) => r.id));
+      return;
+    }
+
+    // 1. Detect SOLD or UNSOLD transitions for players previously ON_BLOCK (or BIDDING)
+    for (const p of players) {
+      const prevSt = prevPlayerStatuses.get(p.id);
+      if (prevSt === 'ON_BLOCK' && (p.status === 'SOLD' || p.status === 'UNSOLD' || p.status === 'UNSOLD_FINAL')) {
+        if (p.status === 'SOLD') {
+          showGavelStamp(
+            true,
+            p.name,
+            `Acquired by ${p.soldToTeamName} for ${fmtPts(p.soldPrice)}`,
+            p.viaRtm ? 'SOLD VIA RTM CARD' : 'HAMMER SOLD'
+          );
+          playAuctionSound('sold');
+        } else {
+          showGavelStamp(false, p.name, 'Moved to Unsold Re-Entry Pool', 'UNSOLD');
+          playAuctionSound('unsold');
+        }
+      }
+    }
+    prevPlayerStatuses = new Map(players.map((p) => [p.id, p.status]));
+
+    // 2. Detect New Player Presented to the Table
+    if (curId && curId !== prevLotPlayerId) {
+      triggerAnimClass(document.getElementById('auc-spotlight-active'), 'auc-anim-present');
+      playAuctionSound('present');
+    }
+    prevLotPlayerId = curId;
+
+    // 3. Detect Bid Increase
+    if (curId && live.highestTeamId && bidSig !== prevBidSig && (phase === 'BIDDING' || phase === 'RTM_FINAL')) {
+      triggerAnimClass(document.getElementById('auc-bid-highlight-box'), 'auc-anim-bid-pop');
+      playAuctionSound('bid');
+    }
+    prevBidSig = bidSig;
+
+    // 4. Detect RTM Prompt Entry
+    if (phase !== prevPhase && (phase === 'RTM_PENDING' || phase === 'RTM_COUNTER')) {
+      playAuctionSound('rtm');
+    }
+    prevPhase = phase;
+
+    // 5. Render newly arrived shared emoji reactions
+    for (const rx of live.reactions || []) {
+      if (rx && rx.id && !seenReactionIds.has(rx.id)) {
+        seenReactionIds.add(rx.id);
+        spawnFloatingEmoji(rx.emoji);
+      }
+    }
+  }
+
   function updateCountdownDisplay() {
     const timerValEl = document.getElementById('auc-timer-seconds');
     const timerBarEl = document.getElementById('auc-timer-bar');
@@ -198,6 +435,7 @@
       timerValEl.textContent = live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL' ? 'RTM' : '--s';
       timerValEl.classList.remove('urgent');
       timerBarEl.style.width = '0%';
+      lastCountdownTickSec = -1;
       return;
     }
 
@@ -206,6 +444,11 @@
     timerValEl.textContent = `${secLeft}s`;
     timerValEl.classList.toggle('urgent', secLeft <= 5);
     timerBarEl.style.width = `${Math.min(100, (msLeft / (totalSec * 1000)) * 100)}%`;
+
+    if (secLeft >= 1 && secLeft <= 5 && secLeft !== lastCountdownTickSec) {
+      lastCountdownTickSec = secLeft;
+      playAuctionSound('tick');
+    }
 
     const lotSig = `${live.currentPlayerId}:${live.roundEndsAt}`;
     if (msLeft <= 0 && timerExpirySyncedForLot !== lotSig) {
@@ -676,6 +919,8 @@
   function renderAll() {
     renderHeader();
     renderStageAndOwnerDeck();
+    renderTableSeats();
+    processBroadcastEffects();
     renderTeamsBoard();
     renderPoolTable();
     renderManagementDock();
@@ -796,6 +1041,39 @@
 
   // EVENT LISTENERS (100% CSP DELEGATED)
   function bindEvents() {
+    document.addEventListener('pointerdown', () => {
+      if (soundEnabled) ensureAudioCtx();
+    }, { once: true });
+
+    document.getElementById('btn-toggle-sound')?.addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      const btn = document.getElementById('btn-toggle-sound');
+      if (btn) {
+        btn.textContent = soundEnabled ? 'Sound: ON' : 'Sound: OFF';
+        btn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+      }
+      if (soundEnabled) playAuctionSound('bid');
+    });
+
+    document.getElementById('auc-reactions-bar')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-auc-reaction]');
+      if (!btn || !currentAuction) return;
+      const emoji = btn.getAttribute('data-auc-reaction');
+      if (!emoji) return;
+      spawnFloatingEmoji(emoji);
+      try {
+        const res = await apiPostAuction({
+          action: 'send-reaction',
+          auctionId: currentAuction.id,
+          emoji
+        });
+        const rxList = res?.auction?.liveState?.reactions || [];
+        for (const r of rxList) {
+          if (r && r.id) seenReactionIds.add(r.id);
+        }
+      } catch (err) {}
+    });
+
     document.getElementById('auc-room-selector')?.addEventListener('change', async (e) => {
       const id = e.target.value;
       if (!id) return;

@@ -1132,6 +1132,350 @@ button:disabled {
   margin: 14px 0;
 }
 
+/* ==================== CLASSY ROUND TABLE BROADCAST ARENA ==================== */
+.auc-round-table-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr) 188px;
+  gap: 14px;
+  align-items: center;
+  padding: 22px 16px;
+  background:
+    radial-gradient(ellipse at center, rgba(245, 158, 11, 0.08) 0%, rgba(16, 185, 129, 0.05) 38%, rgba(7, 9, 14, 0.94) 78%),
+    var(--bg-subtle);
+  overflow: hidden;
+}
+
+.auc-table-seats {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 4;
+}
+
+.auc-seat-pod {
+  position: relative;
+  background: rgba(15, 21, 34, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.25s ease;
+}
+
+.auc-seat-pod.active-bidder {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(15, 21, 34, 0.95));
+  box-shadow: 0 0 22px rgba(245, 158, 11, 0.28), inset 0 0 12px rgba(245, 158, 11, 0.12);
+  transform: scale(1.04);
+}
+
+.auc-seats-left .auc-seat-pod.active-bidder {
+  transform: translateX(8px) scale(1.04);
+}
+
+.auc-seats-right .auc-seat-pod.active-bidder {
+  transform: translateX(-8px) scale(1.04);
+}
+
+.auc-seat-pod.is-yours {
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.5);
+}
+
+.auc-seat-pod.is-full {
+  opacity: 0.52;
+}
+
+.auc-seat-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.auc-seat-tag-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.auc-seat-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.auc-seat-name {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auc-seat-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.auc-seat-meta strong {
+  color: var(--text-primary);
+}
+
+.auc-seat-paddle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 3px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #090b10;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  animation: aucPaddleRaise 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.auc-seat-pod.active-bidder .auc-seat-paddle {
+  display: inline-flex;
+}
+
+.auc-center-pedestal {
+  position: relative;
+  z-index: 3;
+}
+
+.auc-table-felt-rim {
+  border-radius: 26px;
+  padding: 3px;
+  background: linear-gradient(145deg, rgba(245, 158, 11, 0.45), rgba(34, 211, 238, 0.25), rgba(245, 158, 11, 0.35));
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.65),
+    0 0 40px rgba(34, 211, 238, 0.08);
+}
+
+.auc-table-felt-rim .auc-spotlight {
+  border-radius: 24px;
+  background: radial-gradient(circle at top, rgba(22, 33, 52, 0.96), rgba(9, 13, 22, 0.98));
+  padding: 22px 20px;
+}
+
+.auc-pedestal-emblem {
+  display: inline-block;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--gold);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+/* ANIMATIONS: PRESENTING & BID POP */
+@keyframes aucPresentEntrance {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+    filter: brightness(1.35);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: brightness(1);
+  }
+}
+
+.auc-anim-present {
+  animation: aucPresentEntrance 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes aucBidShockwave {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7);
+  }
+  45% {
+    transform: scale(1.04);
+    box-shadow: 0 0 0 12px rgba(245, 158, 11, 0);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+.auc-anim-bid-pop {
+  animation: aucBidShockwave 0.5s ease-out;
+}
+
+@keyframes aucPaddleRaise {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.8);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* GAVEL SOLD / UNSOLD BROADCAST STAMP OVERLAY */
+.auc-gavel-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 7, 13, 0.72);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.auc-gavel-overlay.show {
+  opacity: 1;
+}
+
+.auc-gavel-card {
+  text-align: center;
+  padding: 24px 36px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #131b2c, #0a0f1a);
+  border: 2px solid var(--gold);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8), 0 0 40px rgba(245, 158, 11, 0.28);
+  transform: scale(0.86);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.auc-gavel-overlay.show .auc-gavel-card {
+  transform: scale(1);
+}
+
+.auc-gavel-card.unsold {
+  border-color: var(--text-muted);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
+}
+
+.auc-gavel-badge {
+  display: inline-block;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: #090b10;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  margin-bottom: 10px;
+}
+
+.auc-gavel-card.unsold .auc-gavel-badge {
+  background: var(--text-muted);
+  color: #fff;
+}
+
+.auc-gavel-card h2 {
+  font-family: var(--font-display);
+  font-size: 26px;
+  margin-bottom: 6px;
+}
+
+.auc-gavel-card p {
+  font-size: 14px;
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+/* FLOATING REACTIONS LAYER & CROWD BAR */
+.auc-floating-reactions {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+@keyframes aucFloatEmoji {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-20px) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-210px) scale(0.95);
+  }
+}
+
+.auc-float-emoji {
+  position: absolute;
+  bottom: 12px;
+  font-size: 26px;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65));
+  animation: aucFloatEmoji 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.auc-reactions-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  background: rgba(9, 13, 22, 0.92);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.auc-react-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.auc-react-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.auc-react-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.auc-react-btn:hover {
+  border-color: var(--gold);
+  transform: translateY(-1px);
+}
+
 /* TOASTS */
 .auc-toast-container {
   position: fixed;
@@ -1154,10 +1498,28 @@ button:disabled {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
 
-@media (max-width: 1020px) {
+@media (max-width: 1120px) {
   .auc-stage-grid,
   .auc-two-col {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .auc-round-table-stage {
+    grid-template-columns: 1fr;
+    padding: 14px 12px;
+  }
+  .auc-table-seats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .auc-center-pedestal {
+    order: -1;
+  }
+  .auc-seats-left .auc-seat-pod.active-bidder,
+  .auc-seats-right .auc-seat-pod.active-bidder {
+    transform: scale(1.02);
   }
   .auc-owner-metrics {
     grid-template-columns: repeat(2, 1fr);
@@ -1181,3 +1543,4 @@ button:disabled {
     font-size: 22px;
   }
 }
+

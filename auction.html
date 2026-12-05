@@ -33,6 +33,7 @@
     </div>
 
     <div class="auc-header-right">
+      <button type="button" class="auc-btn-ghost" id="btn-toggle-sound" aria-pressed="true" title="Toggle Broadcast Sound Effects">Sound: ON</button>
       <div class="auc-role-badge audience" id="auc-role-badge">AUDIENCE</div>
       <button type="button" class="auc-btn-outline" id="btn-open-owner-modal">Claim Team (Owner)</button>
       <button type="button" class="auc-btn-gold" id="btn-open-mgmt-modal">Management Login</button>
@@ -59,7 +60,7 @@
     <div id="auc-live-workspace" style="display:none;">
       <!-- LIVE BIDDING BROADCAST STAGE -->
       <section class="auc-stage-grid">
-        <!-- LEFT / CENTER: BIDDING TABLE -->
+        <!-- LEFT / CENTER: ROUND TABLE BIDDING ARENA -->
         <div class="auc-table-card">
           <div class="auc-table-topbar">
             <div class="auc-round-badges">
@@ -75,47 +76,86 @@
             <div class="auc-timer-fill" id="auc-timer-bar" style="width:0%;"></div>
           </div>
 
-          <!-- PLAYER SPOTLIGHT AREA -->
-          <div class="auc-spotlight" id="auc-player-spotlight">
-            <div class="auc-spotlight-idle" id="auc-spotlight-idle">
-              <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
-              <p id="auc-idle-sub">Management has not presented the next player yet.</p>
+          <!-- ROUND TABLE BROADCAST FLOOR -->
+          <div class="auc-round-table-stage" id="auc-round-table-stage">
+            <!-- FLOATING REACTIONS LAYER -->
+            <div class="auc-floating-reactions" id="auc-floating-reactions" aria-hidden="true"></div>
+
+            <!-- GAVEL SOLD / UNSOLD STAMP OVERLAY -->
+            <div class="auc-gavel-overlay" id="auc-gavel-overlay" aria-live="polite">
+              <div class="auc-gavel-card" id="auc-gavel-card">
+                <span class="auc-gavel-badge" id="auc-gavel-badge">HAMMER SOLD</span>
+                <h2 id="auc-gavel-title">Player Name</h2>
+                <p id="auc-gavel-sub">Sold to Franchise for 10,000 PTS</p>
+              </div>
             </div>
 
-            <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
-              <div class="auc-player-identity">
-                <div class="auc-player-avatar" id="auc-cur-avatar">P</div>
-                <div class="auc-player-meta">
-                  <div class="auc-player-tags">
-                    <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
-                    <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM ELIGIBLE</span>
-                  </div>
-                  <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
-                  <div class="auc-player-sub">
-                    <span>UID: <strong id="auc-cur-uid">-</strong></span>
-                    <span id="auc-cur-skill-wrap">&bull; Skill: <strong id="auc-cur-skill">-</strong></span>
-                    <span id="auc-cur-loadout-wrap">&bull; Loadout: <strong id="auc-cur-loadout">-</strong></span>
-                  </div>
-                  <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
-                </div>
-              </div>
+            <!-- LEFT FRANCHISE SEATS -->
+            <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
 
-              <div class="auc-bid-telemetry">
-                <div class="auc-telemetry-box">
-                  <span class="t-label">BASE PRICE</span>
-                  <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
-                </div>
-                <div class="auc-telemetry-box highlight">
-                  <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
-                  <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
-                  <span class="t-sub" id="auc-cur-leader">No bids yet</span>
-                </div>
-                <div class="auc-telemetry-box">
-                  <span class="t-label">NEXT VALID BID</span>
-                  <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
-                  <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+            <!-- CENTER OVAL AUCTION TABLE & PLAYER PEDESTAL -->
+            <div class="auc-center-pedestal" id="auc-center-pedestal">
+              <div class="auc-table-felt-rim">
+                <div class="auc-spotlight" id="auc-player-spotlight">
+                  <div class="auc-spotlight-idle" id="auc-spotlight-idle">
+                    <div class="auc-pedestal-emblem">AUCTION TABLE</div>
+                    <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
+                    <p id="auc-idle-sub">Management has not presented the next player yet.</p>
+                  </div>
+
+                  <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
+                    <div class="auc-player-identity">
+                      <div class="auc-player-avatar" id="auc-cur-avatar">P</div>
+                      <div class="auc-player-meta">
+                        <div class="auc-player-tags">
+                          <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
+                          <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM ELIGIBLE</span>
+                        </div>
+                        <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
+                        <div class="auc-player-sub">
+                          <span>UID: <strong id="auc-cur-uid">-</strong></span>
+                          <span id="auc-cur-skill-wrap">&bull; Skill: <strong id="auc-cur-skill">-</strong></span>
+                          <span id="auc-cur-loadout-wrap">&bull; Loadout: <strong id="auc-cur-loadout">-</strong></span>
+                        </div>
+                        <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
+                      </div>
+                    </div>
+
+                    <div class="auc-bid-telemetry">
+                      <div class="auc-telemetry-box">
+                        <span class="t-label">BASE PRICE</span>
+                        <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
+                      </div>
+                      <div class="auc-telemetry-box highlight" id="auc-bid-highlight-box">
+                        <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
+                        <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
+                        <span class="t-sub" id="auc-cur-leader">No bids yet</span>
+                      </div>
+                      <div class="auc-telemetry-box">
+                        <span class="t-label">NEXT VALID BID</span>
+                        <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
+                        <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
+            </div>
+
+            <!-- RIGHT FRANCHISE SEATS -->
+            <div class="auc-table-seats auc-seats-right" id="auc-table-seats-right"></div>
+          </div>
+
+          <!-- LIVE REACTIONS BAR (AUDIENCE + OWNERS + MANAGEMENT) -->
+          <div class="auc-reactions-bar" id="auc-reactions-bar">
+            <span class="auc-react-label">LIVE CROWD REACTIONS</span>
+            <div class="auc-react-buttons">
+              <button type="button" class="auc-react-btn" data-auc-reaction="🔥" title="Hype"><span>🔥</span> Hype</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="🔨" title="Hammer"><span>🔨</span> Hammer</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="💎" title="Steal"><span>💎</span> Steal</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="👏" title="Respect"><span>👏</span> Clap</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="⚡" title="Bidding War"><span>⚡</span> Clash</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="😱" title="Massive Bid"><span>😱</span> Shock</button>
             </div>
           </div>
 

@@ -602,6 +602,30 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
+    // 7b. Live Broadcast Emoji Reactions (Allowed for Audience, Owners & Management)
+    if (action === 'send-reaction') {
+      const ALLOWED_REACTIONS = ['🔥', '🔨', '💎', '👏', '⚡', '😱'];
+      const emoji = String(body.emoji || '').trim();
+      if (!ALLOWED_REACTIONS.includes(emoji)) {
+        return res.status(400).json({ error: 'Unsupported reaction emoji.' });
+      }
+      const live = auction.live_state || createDefaultLiveState();
+      const nowMs = Date.now();
+      const recent = (Array.isArray(live.reactions) ? live.reactions : []).filter(
+        (r) => r && nowMs - Number(r.ts || 0) < 15000
+      );
+      recent.push({
+        id: 'rx_' + crypto.randomBytes(4).toString('hex'),
+        emoji,
+        role: ctx.role || 'audience',
+        ts: nowMs
+      });
+      live.reactions = recent.slice(-16);
+      auction.live_state = live;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
     // ==================== MANAGEMENT-ONLY ACTIONS BELOW ====================
     if (ctx.role !== 'management') {
       return res.status(403).json({ error: 'Management password required for this action.' });

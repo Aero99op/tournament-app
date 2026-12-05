@@ -906,6 +906,22 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
     const finalDhu = dhuFinal.body.auction.teams.find((t) => t.id === dhuTeam.id);
     assert.equal(finalDhu.purseRemaining, 46000);
     assert.equal(finalDhu.rtmCardsRemaining, 0);
+
+    // 8. Audience can send whitelisted crowd emoji reaction; invalid payload rejected
+    const rxOk = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', body: { action: 'send-reaction', auctionId: aucId, emoji: '🔥' } }),
+      rxOk
+    );
+    assert.equal(rxOk.statusCode, 200);
+    assert.equal(rxOk.body.auction.liveState.reactions.at(-1).emoji, '🔥');
+
+    const rxBad = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', body: { action: 'send-reaction', auctionId: aucId, emoji: '<script>' } }),
+      rxBad
+    );
+    assert.equal(rxBad.statusCode, 400);
   } finally {
     mem.restore();
   }
