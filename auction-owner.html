@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vortex Mega Auction — Franchise Owner Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="auction.css">
+</head>
+
+<body data-portal="owner">
+  <!-- FRANCHISE OWNER PORTAL HEADER (NO MANAGEMENT CONTROLS HERE) -->
+  <header class="auc-header">
+    <div class="auc-header-left">
+      <div class="auc-brand-crest">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      </div>
+      <div>
+        <div class="auc-brand-title" id="auc-header-title">VORTEX OWNER CONSOLE</div>
+        <div class="auc-brand-sub">Franchise Owner Portal &bull; Claim Your Team &amp; Bid Live</div>
+      </div>
+    </div>
+
+    <div class="auc-header-center">
+      <select class="auc-select-compact" id="auc-room-selector" aria-label="Select Auction Room">
+        <option value="">Loading Auctions...</option>
+      </select>
+      <span class="auc-status-pill setup" id="auc-status-pill">SETUP</span>
+    </div>
+
+    <div class="auc-header-right">
+      <button type="button" class="auc-btn-ghost" id="btn-toggle-sound" aria-pressed="true" title="Toggle Broadcast Sound Effects">Sound: ON</button>
+      <div class="auc-role-badge audience" id="auc-role-badge">UNCLAIMED</div>
+      <button type="button" class="auc-btn-emerald" id="btn-open-owner-modal">Claim / Switch Team</button>
+      <button type="button" class="auc-btn-danger-sm" id="btn-auc-logout" style="display:none;">Release Team</button>
+    </div>
+  </header>
+
+  <main class="auc-main">
+    <!-- EMPTY STATE (WHEN NO AUCTION EXISTS YET) -->
+    <section class="auc-empty-hero" id="auc-empty-state" style="display:none;">
+      <div class="auc-empty-card">
+        <div class="auc-empty-icon">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </div>
+        <h1>Waiting for Management to Open Auction</h1>
+        <p>No active auction room has been published yet. Once Management creates the room and your franchise credentials, select your team here to claim ownership.</p>
+      </div>
+    </section>
+
+    <!-- OWNER PORTAL WORKSPACE -->
+    <div id="auc-live-workspace" style="display:none;">
+      <!-- PASSWORD-PROTECTED TEAM CLAIM BANNER (SHOWN UNTIL OWNER CLAIMS THEIR TEAM) -->
+      <section class="auc-gate-banner" id="owner-claim-gate">
+        <div class="auc-gate-banner-inner">
+          <div>
+            <span class="auc-role-badge owner" style="margin-bottom:6px;">OWNER VERIFICATION REQUIRED</span>
+            <h2>Claim Your Franchise to Unlock Live Bidding &amp; RTM Controls</h2>
+            <p>Select your team below and enter the unique Team Password issued to you by Management (e.g. Team Dhurandhar).</p>
+          </div>
+          <div class="auc-gate-inline-form">
+            <select class="auc-input" id="gate-owner-team" aria-label="Select Franchise"></select>
+            <input type="password" class="auc-input" id="gate-owner-password" placeholder="Enter Team Owner Password">
+            <button type="button" class="auc-btn-emerald" id="btn-gate-claim-owner">Claim Team &amp; Enter</button>
+          </div>
+          <div class="auc-modal-error" id="gate-owner-error"></div>
+        </div>
+      </section>
+
+      <!-- LIVE ROUND TABLE STAGE + OWNER BIDDING DECK -->
+      <section class="auc-stage-grid">
+        <div class="auc-table-card">
+          <div class="auc-table-topbar">
+            <div class="auc-round-badges">
+              <span class="auc-pill-info" id="auc-round-type-pill">MAIN POOL</span>
+              <span class="auc-pill-muted" id="auc-queue-counter">0 Queued &bull; 0 Unsold</span>
+            </div>
+            <div class="auc-timer-box" id="auc-timer-box">
+              <span class="auc-timer-label">LOT TIMER</span>
+              <strong class="auc-timer-val" id="auc-timer-seconds">--s</strong>
+            </div>
+          </div>
+          <div class="auc-timer-track">
+            <div class="auc-timer-fill" id="auc-timer-bar" style="width:0%;"></div>
+          </div>
+
+          <div class="auc-round-table-stage" id="auc-round-table-stage">
+            <div class="auc-floating-reactions" id="auc-floating-reactions" aria-hidden="true"></div>
+
+            <div class="auc-gavel-overlay" id="auc-gavel-overlay" aria-live="polite">
+              <div class="auc-gavel-card" id="auc-gavel-card">
+                <span class="auc-gavel-badge" id="auc-gavel-badge">HAMMER SOLD</span>
+                <h2 id="auc-gavel-title">Player Name</h2>
+                <p id="auc-gavel-sub">Sold to Franchise for 10,000 PTS</p>
+              </div>
+            </div>
+
+            <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
+
+            <div class="auc-center-pedestal" id="auc-center-pedestal">
+              <div class="auc-table-felt-rim">
+                <div class="auc-spotlight" id="auc-player-spotlight">
+                  <div class="auc-spotlight-idle" id="auc-spotlight-idle">
+                    <div class="auc-pedestal-emblem">AUCTION TABLE</div>
+                    <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
+                    <p id="auc-idle-sub">Management has not presented the next player yet.</p>
+                  </div>
+
+                  <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
+                    <div class="auc-player-identity">
+                      <div class="auc-player-avatar" id="auc-cur-avatar">P</div>
+                      <div class="auc-player-meta">
+                        <div class="auc-player-tags">
+                          <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
+                          <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM ELIGIBLE</span>
+                        </div>
+                        <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
+                        <div class="auc-player-sub">
+                          <span>UID: <strong id="auc-cur-uid">-</strong></span>
+                          <span id="auc-cur-skill-wrap">&bull; Skill: <strong id="auc-cur-skill">-</strong></span>
+                          <span id="auc-cur-loadout-wrap">&bull; Loadout: <strong id="auc-cur-loadout">-</strong></span>
+                        </div>
+                        <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
+                      </div>
+                    </div>
+
+                    <div class="auc-bid-telemetry">
+                      <div class="auc-telemetry-box">
+                        <span class="t-label">BASE PRICE</span>
+                        <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
+                      </div>
+                      <div class="auc-telemetry-box highlight" id="auc-bid-highlight-box">
+                        <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
+                        <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
+                        <span class="t-sub" id="auc-cur-leader">No bids yet</span>
+                      </div>
+                      <div class="auc-telemetry-box">
+                        <span class="t-label">NEXT VALID BID</span>
+                        <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
+                        <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="auc-table-seats auc-seats-right" id="auc-table-seats-right"></div>
+          </div>
+
+          <div class="auc-reactions-bar" id="auc-reactions-bar">
+            <span class="auc-react-label">REACTIONS</span>
+            <div class="auc-react-buttons">
+              <button type="button" class="auc-react-btn" data-auc-reaction="🔥"><span>🔥</span> Hype</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="🔨"><span>🔨</span> Hammer</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="💎"><span>💎</span> Steal</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="👏"><span>👏</span> Clap</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="⚡"><span>⚡</span> Clash</button>
+              <button type="button" class="auc-react-btn" data-auc-reaction="😱"><span>😱</span> Shock</button>
+            </div>
+          </div>
+
+          <div class="auc-rtm-banner" id="auc-rtm-banner" style="display:none;">
+            <div class="auc-rtm-head">
+              <span class="auc-rtm-pill">RIGHT TO MATCH (RTM) ACTIVE</span>
+              <strong id="auc-rtm-headline">Previous franchise decision pending</strong>
+            </div>
+            <p class="auc-rtm-desc" id="auc-rtm-desc"></p>
+            <div class="auc-rtm-controls" id="auc-rtm-controls"></div>
+          </div>
+
+          <div class="auc-event-strip" id="auc-last-event-msg">
+            Claim your franchise using its Team Password to unlock live bidding.
+          </div>
+
+          <!-- OWNER BIDDING CONSOLE -->
+          <div class="auc-owner-deck" id="auc-owner-deck" style="display:none;">
+            <div class="auc-owner-deck-header">
+              <div>
+                <span class="auc-owner-kicker" id="auc-deck-kicker">VERIFIED TEAM OWNER CONSOLE</span>
+                <h3 id="auc-deck-team-name">Your Team</h3>
+              </div>
+            </div>
+
+            <div class="auc-owner-metrics">
+              <div class="om-item"><span>REMAINING PURSE</span><strong id="auc-deck-purse">60,000 PTS</strong></div>
+              <div class="om-item"><span>OPEN SLOTS</span><strong id="auc-deck-slots">4 / 4</strong></div>
+              <div class="om-item"><span>MANDATORY RESERVE</span><strong id="auc-deck-reserve">6,000 PTS</strong></div>
+              <div class="om-item accent"><span>MAX PERMITTED BID</span><strong id="auc-deck-max-bid">54,000 PTS</strong></div>
+              <div class="om-item"><span>RTM CARD</span><strong id="auc-deck-rtm">1 LEFT</strong></div>
+            </div>
+
+            <div class="auc-owner-action-row">
+              <button type="button" class="auc-btn-bid-primary" id="btn-place-bid">PLACE BID</button>
+              <div class="auc-bid-guard-reason" id="auc-bid-guard-msg"></div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="auc-side-column">
+          <div class="auc-panel">
+            <div class="auc-panel-head">
+              <h3>Live Bid Feed</h3>
+              <span class="auc-live-dot">LIVE</span>
+            </div>
+            <div class="auc-bid-feed" id="auc-bid-feed">
+              <div class="auc-muted-empty">No bids placed in this lot yet.</div>
+            </div>
+          </div>
+
+          <div class="auc-panel">
+            <div class="auc-panel-head">
+              <h3>Active Auction Regulations</h3>
+              <span class="auc-pill-muted" id="auc-rules-preset-badge">Custom</span>
+            </div>
+            <div class="auc-rules-summary" id="auc-rules-summary"></div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- FRANCHISES ROSTER BOARD -->
+      <section class="auc-section">
+        <div class="auc-section-head">
+          <div>
+            <h2>Franchise Standings, Purses &amp; Squads</h2>
+            <p>Live remaining purse, mandatory reserve cap, RTM cards, and rival rosters.</p>
+          </div>
+        </div>
+        <div class="auc-teams-grid" id="auc-teams-grid"></div>
+      </section>
+
+      <!-- POOL & LEDGER DIRECTORY -->
+      <section class="auc-section">
+        <div class="auc-section-head">
+          <div>
+            <h2>Auction Pool &amp; Transaction Ledger</h2>
+            <p>Upcoming players, sold acquisitions, and automatic Unsold Pool re-entry list.</p>
+          </div>
+          <div class="auc-pool-tabs" id="auc-pool-tabs">
+            <button type="button" class="auc-tab-btn active" data-pool-tab="QUEUE">Upcoming Queue (<span id="cnt-queue">0</span>)</button>
+            <button type="button" class="auc-tab-btn" data-pool-tab="UNSOLD">Unsold List (<span id="cnt-unsold">0</span>)</button>
+            <button type="button" class="auc-tab-btn" data-pool-tab="SOLD">Sold &amp; Retained (<span id="cnt-sold">0</span>)</button>
+          </div>
+        </div>
+        <div class="auc-table-wrap">
+          <table class="auc-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>PLAYER</th>
+                <th>ROLE / SKILL</th>
+                <th>BASE / PREV</th>
+                <th>STATUS / BUYER</th>
+              </tr>
+            </thead>
+            <tbody id="auc-pool-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- MODAL: OWNER TEAM CLAIM -->
+  <div class="auc-modal-overlay" id="modal-owner-auth">
+    <div class="auc-modal">
+      <div class="auc-modal-head">
+        <div>
+          <h3>Claim Team as Owner</h3>
+          <p>Select your franchise and enter its Management-assigned Owner Password</p>
+        </div>
+        <button type="button" class="auc-modal-close" id="btn-close-owner-modal">&times;</button>
+      </div>
+      <div class="auc-modal-body">
+        <div class="auc-form-group">
+          <label class="auc-label" for="select-owner-team">Select Franchise *</label>
+          <select class="auc-input" id="select-owner-team"></select>
+        </div>
+        <div class="auc-form-group" style="margin-top:10px;">
+          <label class="auc-label" for="input-owner-password">Team Owner Password *</label>
+          <input type="password" class="auc-input" id="input-owner-password" placeholder="Enter Team Password">
+        </div>
+        <div class="auc-modal-error" id="owner-auth-error"></div>
+      </div>
+      <div class="auc-modal-foot">
+        <button type="button" class="auc-btn-outline" id="btn-cancel-owner-modal">Cancel</button>
+        <button type="button" class="auc-btn-emerald" id="btn-submit-owner-auth">Claim Team &amp; Enter Auction</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="auc-toast-container" id="auc-toast-container"></div>
+  <script src="auction.js"></script>
+</body>
+
+</html>

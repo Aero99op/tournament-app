@@ -2,6 +2,7 @@
 // Supports Management (Password-Protected Full Admin), Owner (Claimed by Team Password), & Audience Live View.
 
 (() => {
+  const PORTAL_MODE = (document.body?.getAttribute('data-portal') || 'audience').toLowerCase();
   let currentAuction = null;
   let globalViewerRole = 'audience';
   let auctionSummaries = [];
@@ -9,6 +10,7 @@
   let activePoolTab = 'QUEUE';
   let activeMgmtTab = 'tab-mgmt-hammer';
   let mgmtModalMode = 'unlock';
+  let lockModalMode = 'unlock';
   let pollTimer = null;
   let clockTimer = null;
   let timerExpirySyncedForLot = '';
@@ -118,6 +120,10 @@
     }
   }
 
+  function isMgmtUnlocked() {
+    return globalViewerRole === 'management' || currentAuction?.viewerRole === 'management';
+  }
+
   function renderHeader() {
     const titleEl = document.getElementById('auc-header-title');
     const selector = document.getElementById('auc-room-selector');
@@ -125,6 +131,13 @@
     const roleBadge = document.getElementById('auc-role-badge');
     const logoutBtn = document.getElementById('btn-auc-logout');
     const copyBtn = document.getElementById('btn-copy-auc-link');
+
+    const lockScreen = document.getElementById('mgmt-lock-screen');
+    const mgmtTools = document.getElementById('mgmt-header-tools');
+    const openMgmtBtn = document.getElementById('btn-open-mgmt-modal');
+    const lockRoomSel = document.getElementById('lock-room-select');
+    const ownerGate = document.getElementById('owner-claim-gate');
+    const gateTeamSel = document.getElementById('gate-owner-team');
 
     if (selector) {
       if (auctionSummaries.length === 0) {
@@ -139,23 +152,68 @@
       }
     }
 
+    if (lockRoomSel) {
+      lockRoomSel.innerHTML =
+        '<option value="">Master Password (Any / All Auctions)</option>' +
+        auctionSummaries.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.title)} (${escapeHtml(a.status)})</option>`).join('');
+      if (currentAuction && auctionSummaries.some((a) => a.id === currentAuction.id)) {
+        lockRoomSel.value = currentAuction.id;
+      }
+    }
+
+    // MANAGEMENT PORTAL PASSWORD GATE
+    if (PORTAL_MODE === 'management') {
+      const unlocked = isMgmtUnlocked();
+      if (lockScreen) lockScreen.style.display = unlocked ? 'none' : 'flex';
+      if (mgmtTools) mgmtTools.style.display = unlocked && currentAuction ? 'flex' : 'none';
+      if (openMgmtBtn) openMgmtBtn.style.display = unlocked ? 'inline-flex' : 'none';
+      if (logoutBtn) logoutBtn.style.display = unlocked ? 'inline-flex' : 'none';
+
+      const lblLockCreatePass = document.getElementById('lbl-lock-create-pass');
+      const lockCreatePass = document.getElementById('lock-create-pass');
+      if (lblLockCreatePass && lockCreatePass) {
+        if (hasMasterEnvPassword) {
+          lblLockCreatePass.textContent = 'Master Management Password (AUCTION_ADMIN_PASSWORD) *';
+          lockCreatePass.placeholder = 'Enter exact AUCTION_ADMIN_PASSWORD from Vercel';
+        } else {
+          lblLockCreatePass.textContent = 'Set Management Password * (Min 6 chars)';
+          lockCreatePass.placeholder = 'Set password to protect this auction';
+        }
+      }
+
+      if (!unlocked) {
+        if (titleEl) titleEl.textContent = 'VORTEX MANAGEMENT';
+        if (roleBadge) {
+          roleBadge.className = 'auc-role-badge management';
+          roleBadge.textContent = 'LOCKED';
+        }
+        return;
+      }
+    }
+
     if (!currentAuction) {
-      if (titleEl) titleEl.textContent = 'VORTEX MEGA AUCTION';
+      if (titleEl) {
+        titleEl.textContent = PORTAL_MODE === 'owner' ? 'VORTEX OWNER CONSOLE' : PORTAL_MODE === 'management' ? 'VORTEX MANAGEMENT' : 'VORTEX MEGA AUCTION';
+      }
       if (statusPill) {
         statusPill.className = 'auc-status-pill setup';
         statusPill.textContent = 'NO ROOM';
       }
       if (roleBadge) {
-        if (globalViewerRole === 'management') {
+        if (PORTAL_MODE === 'management' && isMgmtUnlocked()) {
           roleBadge.className = 'auc-role-badge management';
           roleBadge.textContent = 'MANAGEMENT';
+        } else if (PORTAL_MODE === 'owner') {
+          roleBadge.className = 'auc-role-badge audience';
+          roleBadge.textContent = 'UNCLAIMED';
         } else {
           roleBadge.className = 'auc-role-badge audience';
           roleBadge.textContent = 'AUDIENCE';
         }
       }
-      if (logoutBtn) logoutBtn.style.display = globalViewerRole === 'management' ? 'inline-flex' : 'none';
+      if (logoutBtn && PORTAL_MODE !== 'management') logoutBtn.style.display = 'none';
       if (copyBtn) copyBtn.style.display = 'none';
+      if (ownerGate) ownerGate.style.display = 'none';
       return;
     }
 
@@ -167,23 +225,41 @@
       statusPill.textContent = String(currentAuction.status || 'SETUP').replace('_', ' ');
     }
 
-    const role = currentAuction.viewerRole || 'audience';
-    if (roleBadge) {
-      if (role === 'management') {
-        roleBadge.className = 'auc-role-badge management';
-        roleBadge.textContent = 'MANAGEMENT';
-      } else if (role === 'owner') {
-        const claimed = (currentAuction.teams || []).find((t) => t.id === currentAuction.claimedTeamId);
-        roleBadge.className = 'auc-role-badge owner';
-        roleBadge.textContent = claimed ? `OWNER • ${claimed.name}` : 'TEAM OWNER';
-      } else {
+    const serverRole = currentAuction.viewerRole || 'audience';
+    if (PORTAL_MODE === 'audience') {
+      if (roleBadge) {
         roleBadge.className = 'auc-role-badge audience';
         roleBadge.textContent = 'AUDIENCE';
       }
-    }
-
-    if (logoutBtn) {
-      logoutBtn.style.display = role === 'audience' ? 'none' : 'inline-flex';
+      if (logoutBtn) logoutBtn.style.display = 'none';
+    } else if (PORTAL_MODE === 'owner') {
+      const isOwnerClaimed = serverRole === 'owner' && currentAuction.claimedTeamId;
+      if (ownerGate) ownerGate.style.display = isOwnerClaimed ? 'none' : 'block';
+      if (gateTeamSel && !isOwnerClaimed) {
+        const teams = currentAuction.teams || [];
+        const prev = gateTeamSel.value;
+        gateTeamSel.innerHTML =
+          teams.length === 0
+            ? '<option value="">No franchises created yet</option>'
+            : teams.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)} (${escapeHtml(t.tag)})</option>`).join('');
+        if (prev && teams.some((t) => t.id === prev)) gateTeamSel.value = prev;
+      }
+      if (roleBadge) {
+        if (isOwnerClaimed) {
+          const claimed = (currentAuction.teams || []).find((t) => t.id === currentAuction.claimedTeamId);
+          roleBadge.className = 'auc-role-badge owner';
+          roleBadge.textContent = claimed ? `OWNER • ${claimed.name}` : 'TEAM OWNER';
+        } else {
+          roleBadge.className = 'auc-role-badge audience';
+          roleBadge.textContent = 'UNCLAIMED';
+        }
+      }
+      if (logoutBtn) logoutBtn.style.display = isOwnerClaimed ? 'inline-flex' : 'none';
+    } else if (PORTAL_MODE === 'management') {
+      if (roleBadge) {
+        roleBadge.className = 'auc-role-badge management';
+        roleBadge.textContent = 'MANAGEMENT';
+      }
     }
   }
 
@@ -460,6 +536,11 @@
   function renderStageAndOwnerDeck() {
     const emptyEl = document.getElementById('auc-empty-state');
     const workEl = document.getElementById('auc-live-workspace');
+    if (PORTAL_MODE === 'management' && !isMgmtUnlocked()) {
+      if (emptyEl) emptyEl.style.display = 'none';
+      if (workEl) workEl.style.display = 'none';
+      return;
+    }
     if (!currentAuction) {
       if (emptyEl) emptyEl.style.display = 'flex';
       if (workEl) workEl.style.display = 'none';
@@ -607,9 +688,9 @@
     banner.style.display = 'block';
     const role = currentAuction.viewerRole;
     const claimedTeamId = currentAuction.claimedTeamId;
-    const isMgmt = role === 'management';
-    const isRtmOwner = role === 'owner' && claimedTeamId === live.rtmTeamId;
-    const isBidderOwner = role === 'owner' && claimedTeamId === live.highestTeamId;
+    const isMgmt = PORTAL_MODE === 'management' && role === 'management';
+    const isRtmOwner = PORTAL_MODE === 'owner' && role === 'owner' && claimedTeamId === live.rtmTeamId;
+    const isBidderOwner = PORTAL_MODE === 'owner' && role === 'owner' && claimedTeamId === live.highestTeamId;
 
     if (live.phase === 'RTM_PENDING') {
       headline.textContent = `${live.rtmTeamName} RTM Decision (${fmtPts(live.currentBid)})`;
@@ -656,7 +737,9 @@
     if (!deck) return;
 
     const role = currentAuction.viewerRole;
-    if (role !== 'owner' && role !== 'management') {
+    const allowOwner = PORTAL_MODE === 'owner' && role === 'owner';
+    const allowMgmt = PORTAL_MODE === 'management' && role === 'management';
+    if (!allowOwner && !allowMgmt) {
       deck.style.display = 'none';
       return;
     }
@@ -742,7 +825,7 @@
 
     grid.innerHTML = teams
       .map((t) => {
-        const isClaimed = currentAuction.viewerRole === 'owner' && currentAuction.claimedTeamId === t.id;
+        const isClaimed = PORTAL_MODE === 'owner' && currentAuction.viewerRole === 'owner' && currentAuction.claimedTeamId === t.id;
         const isLeading = live.highestTeamId === t.id;
         const rosterHtml =
           t.roster && t.roster.length > 0
@@ -777,7 +860,7 @@
               <div style="display:flex; gap:6px; align-items:center;">
                 ${isClaimed ? '<span class="auc-role-badge owner" style="font-size:9px;">YOUR TEAM</span>' : ''}
                 ${isLeading ? '<span class="auc-role-badge management" style="font-size:9px;">LEADING</span>' : ''}
-                ${!isClaimed && t.hasOwnerPassword ? `<button type="button" class="auc-btn-ghost" data-auc-action="quick-claim-team" data-team-id="${escapeHtml(t.id)}">Claim</button>` : ''}
+                ${PORTAL_MODE === 'owner' && !isClaimed && t.hasOwnerPassword ? `<button type="button" class="auc-btn-ghost" data-auc-action="quick-claim-team" data-team-id="${escapeHtml(t.id)}">Claim</button>` : ''}
               </div>
             </div>
             ${t.hasDuplicateSkill ? '<span class="auc-warn-pill">Part III Notice: Duplicate Active Skill on roster</span>' : ''}
@@ -798,7 +881,7 @@
     const actTh = document.getElementById('auc-pool-actions-th');
     if (!tbody || !currentAuction) return;
 
-    const isMgmt = currentAuction.viewerRole === 'management';
+    const isMgmt = PORTAL_MODE === 'management' && currentAuction.viewerRole === 'management';
     if (actTh) actTh.style.display = isMgmt ? 'table-cell' : 'none';
 
     const players = currentAuction.players || [];
@@ -854,7 +937,7 @@
   function renderManagementDock() {
     const dock = document.getElementById('auc-mgmt-dock');
     if (!dock) return;
-    if (!currentAuction || currentAuction.viewerRole !== 'management') {
+    if (PORTAL_MODE !== 'management' || !currentAuction || currentAuction.viewerRole !== 'management') {
       dock.style.display = 'none';
       return;
     }
@@ -1087,14 +1170,113 @@
 
     document.getElementById('btn-copy-auc-link')?.addEventListener('click', () => {
       if (!currentAuction) return;
-      const url = new URL(window.location.href);
+      const url = new URL('/auction', window.location.origin);
       url.searchParams.set('id', currentAuction.id);
       navigator.clipboard?.writeText(url.toString()).then(() => {
-        showToast('Hidden auction share link copied to clipboard.');
+        showToast('Audience live broadcast link copied.');
       });
     });
 
-    document.getElementById('btn-open-mgmt-modal')?.addEventListener('click', () => openMgmtModal('unlock'));
+    document.getElementById('btn-copy-audience-link')?.addEventListener('click', () => {
+      if (!currentAuction) return;
+      const url = new URL('/auction', window.location.origin);
+      url.searchParams.set('id', currentAuction.id);
+      navigator.clipboard?.writeText(url.toString()).then(() => {
+        showToast('Audience broadcast link (/auction) copied!');
+      });
+    });
+
+    document.getElementById('btn-copy-owner-link')?.addEventListener('click', () => {
+      if (!currentAuction) return;
+      const url = new URL('/auction-owner', window.location.origin);
+      url.searchParams.set('id', currentAuction.id);
+      navigator.clipboard?.writeText(url.toString()).then(() => {
+        showToast('Team Owner portal link (/auction-owner) copied!');
+      });
+    });
+
+    document.getElementById('btn-gate-claim-owner')?.addEventListener('click', async () => {
+      if (!currentAuction) return;
+      const errBox = document.getElementById('gate-owner-error');
+      if (errBox) errBox.style.display = 'none';
+      try {
+        const teamId = document.getElementById('gate-owner-team')?.value || '';
+        const password = document.getElementById('gate-owner-password')?.value || '';
+        const data = await apiPostAuction({
+          action: 'unlock-owner',
+          auctionId: currentAuction.id,
+          teamId,
+          password,
+          switchRole: true
+        });
+        document.getElementById('gate-owner-password').value = '';
+        renderAll();
+        showToast(`Unlocked Owner Access: ${data.claimedTeamName}`);
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = err.message;
+          errBox.style.display = 'block';
+        }
+      }
+    });
+
+    document.getElementById('lock-mode-tabs')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-lock-mode]');
+      if (!btn) return;
+      lockModalMode = btn.getAttribute('data-lock-mode') || 'unlock';
+      document.querySelectorAll('#lock-mode-tabs .auc-tab-btn').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-lock-mode') === lockModalMode);
+      });
+      document.getElementById('lock-panel-unlock').style.display = lockModalMode === 'unlock' ? 'block' : 'none';
+      document.getElementById('lock-panel-create').style.display = lockModalMode === 'create' ? 'block' : 'none';
+      document.getElementById('lock-screen-error').style.display = 'none';
+      document.getElementById('btn-lock-submit').textContent =
+        lockModalMode === 'unlock' ? 'Unlock Management Console' : 'Create & Enter Management Console';
+    });
+
+    document.getElementById('btn-lock-submit')?.addEventListener('click', async () => {
+      const errBox = document.getElementById('lock-screen-error');
+      errBox.style.display = 'none';
+      try {
+        if (lockModalMode === 'unlock') {
+          const auctionId = document.getElementById('lock-room-select')?.value || currentAuction?.id || '';
+          const password = document.getElementById('lock-mgmt-password')?.value || '';
+          await apiPostAuction({
+            action: 'unlock-management',
+            auctionId,
+            password
+          });
+          document.getElementById('lock-mgmt-password').value = '';
+          globalViewerRole = 'management';
+          await refreshAuctionState(true);
+          showToast('Management Command Center unlocked.');
+        } else {
+          const title = document.getElementById('lock-create-title')?.value.trim() || '';
+          const managementPassword = document.getElementById('lock-create-pass')?.value || '';
+          const useCplPreset = Boolean(document.getElementById('lock-create-cpl-preset')?.checked);
+          const data = await apiPostAuction({
+            action: 'create-auction',
+            title,
+            managementPassword,
+            useCplPreset
+          });
+          document.getElementById('lock-create-title').value = '';
+          document.getElementById('lock-create-pass').value = '';
+          globalViewerRole = 'management';
+          if (data.auction) {
+            currentAuction = data.auction;
+            setUrlAuctionId(currentAuction.id);
+          }
+          await refreshAuctionState(true);
+          showToast('Auction room created & Management unlocked.');
+        }
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
+
+    document.getElementById('btn-open-mgmt-modal')?.addEventListener('click', () => openMgmtModal('create'));
     document.getElementById('btn-empty-create-auc')?.addEventListener('click', () => openMgmtModal('create'));
     document.getElementById('btn-mgmt-new-auction')?.addEventListener('click', () => openMgmtModal('create'));
     document.getElementById('btn-open-owner-modal')?.addEventListener('click', () => openOwnerModal());
@@ -1125,6 +1307,7 @@
           });
           document.getElementById('input-mgmt-password').value = '';
           document.getElementById('modal-mgmt-auth')?.classList.remove('show');
+          globalViewerRole = 'management';
           await refreshAuctionState(true);
           showToast('Management access unlocked.');
         } else {
@@ -1140,6 +1323,7 @@
           document.getElementById('input-create-title').value = '';
           document.getElementById('input-create-pass').value = '';
           document.getElementById('modal-mgmt-auth')?.classList.remove('show');
+          globalViewerRole = 'management';
           if (data.auction) {
             currentAuction = data.auction;
             setUrlAuctionId(currentAuction.id);
@@ -1178,8 +1362,9 @@
     document.getElementById('btn-auc-logout')?.addEventListener('click', async () => {
       try {
         await apiPostAuction({ action: 'logout-role' });
+        globalViewerRole = 'audience';
         await refreshAuctionState(true);
-        showToast('Returned to Audience spectator mode.');
+        showToast(PORTAL_MODE === 'management' ? 'Management Console locked.' : 'Team ownership released.');
       } catch (err) {
         showToast(err.message);
       }

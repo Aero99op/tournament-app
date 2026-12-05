@@ -1476,6 +1476,40 @@ button:disabled {
   transform: translateY(-1px);
 }
 
+/* OWNER CLAIM GATE BANNER */
+.auc-gate-banner {
+  margin-bottom: 18px;
+  padding: 20px 22px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(15, 21, 34, 0.96));
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.auc-gate-banner-inner h2 {
+  font-family: var(--font-display);
+  font-size: 19px;
+  margin-bottom: 4px;
+}
+
+.auc-gate-banner-inner p {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 14px;
+}
+
+.auc-gate-inline-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 10px;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .auc-gate-inline-form {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* TOASTS */
 .auc-toast-container {
   position: fixed;
