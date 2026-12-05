@@ -1,0 +1,516 @@
+// Pure Auction Rule Engine & Cryptographic Password Helpers
+// Implements unlocked Management pricing, CPL Mega Auction Preset, Mandatory Reserve Cap,
+// Tiered Bid Slabs, Automatic Player Presentation & Unsold Pool Re-Entry, and IPL-style RTM.
+
+import crypto from 'crypto';
+import { sanitizeText } from './security.js';
+
+export const CPL_PRESET_CONFIG = {
+  presetName: 'CPL Mega Auction',
+  purseCap: 60000,
+  squadSize: 4,
+  maxRetentions: 1,
+  maxRtmCards: 1,
+  stdBasePrice: 2000,
+  unsoldBasePrice: 1000,
+  reservePerSlot: 2000,
+  lotDurationSec: 20,
+  bidIncrementResetSec: 12,
+  bidSlabs: [
+    { upTo: 10000, increment: 500, label: 'Base & Opening Tier' },
+    { upTo: 30000, increment: 1000, label: 'Mid & Competitive Tier' },
+    { upTo: 60000, increment: 2500, label: 'High-Cap & Marquee Tier' }
+  ]
+};
+
+export function hashAuctionSecret(plainText) {
+  const raw = String(plainText || '');
+  if (!raw) return '';
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(raw, salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyAuctionSecret(plainText, storedHash) {
+  if (!plainText || !storedHash || typeof storedHash !== 'string') return false;
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(String(plainText), salt, 32);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch (e) {
+    return false;
+  }
+}
+
+export function normalizeConfig(raw = {}) {
+  const toNonNegInt = (val, fallback) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Math.floor(Number(val));
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  const toPosInt = (val, fallback, min = 1, max = 100000000) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Math.floor(Number(val));
+    return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+  };
+
+  let bidSlabs = [];
+  if (Array.isArray(raw.bidSlabs) && raw.bidSlabs.length > 0) {
+    bidSlabs = raw.bidSlabs
+      .map((s) => ({
+        upTo: toPosInt(s?.upTo, 10000000, 1, 100000000),
+        increment: toPosInt(s?.increment, 500, 1, 10000000),
+        label: sanitizeText(s?.label || '', 40)
+      }))
+      .sort((a, b) => a.upTo - b.upTo);
+  }
+  if (bidSlabs.length === 0) {
+    bidSlabs = [{ upTo: 1000000, increment: toPosInt(raw.flatIncrement, 500, 1), label: 'Standard Increment' }];
+  }
+
+  return {
+    presetName: sanitizeText(raw.presetName || 'Custom Auction', 40) || 'Custom Auction',
+    purseCap: toPosInt(raw.purseCap, 60000, 100, 100000000),
+    squadSize: toPosInt(raw.squadSize, 4, 1, 30),
+    maxRetentions: toNonNegInt(raw.maxRetentions, 1),
+    maxRtmCards: toNonNegInt(raw.maxRtmCards, 1),
+    stdBasePrice: toNonNegInt(raw.stdBasePrice, 2000),
+    unsoldBasePrice: toNonNegInt(raw.unsoldBasePrice, 1000),
+    reservePerSlot: toNonNegInt(raw.reservePerSlot, 2000),
+    lotDurationSec: toPosInt(raw.lotDurationSec, 20, 5, 300),
+    bidIncrementResetSec: toPosInt(raw.bidIncrementResetSec, 12, 3, 120),
+    bidSlabs
+  };
+}
+
+export function createDefaultLiveState() {
+  return {
+    phase: 'IDLE', // IDLE | BIDDING | PAUSED | RTM_PENDING | RTM_COUNTER | RTM_FINAL | COMPLETED
+    roundType: 'MAIN', // MAIN | UNSOLD
+    currentPlayerId: null,
+    basePrice: 0,
+    currentBid: 0,
+    highestTeamId: null,
+    highestTeamName: '',
+    bidHistory: [],
+    rtmTeamId: null,
+    rtmTeamName: '',
+    rtmOriginalBidderId: null,
+    rtmCounterAllowed: false,
+    roundEndsAt: null,
+    pausedRemainingSec: 0,
+    lastEventMsg: 'Waiting for Management to start the live auction.'
+  };
+}
+
+export function computeTeamMetrics(team, players = [], config = CPL_PRESET_CONFIG, roundType = 'MAIN') {
+  const roster = players.filter(
+    (p) => (p.status === 'SOLD' || p.status === 'RETAINED') && p.soldToTeamId === team.id
+  );
+  const retainedCount = roster.filter((p) => p.status === 'RETAINED').length;
+  const squadSize = Math.max(1, Number(config.squadSize) || 4);
+  const filledSlots = roster.length;
+  const openSlots = Math.max(0, squadSize - filledSlots);
+  const reserveSlots = Math.max(0, openSlots - 1);
+
+  const baseReserve = Math.max(0, Number(config.reservePerSlot) || 0);
+  const effectiveReserve =
+    roundType === 'UNSOLD'
+      ? Math.min(baseReserve, Math.max(0, Number(config.unsoldBasePrice) || 0))
+      : baseReserve;
+
+  const reserveHeld = reserveSlots * effectiveReserve;
+  const purseRemaining = Math.max(0, Number(team.purseRemaining) || 0);
+  const maxPermittedBid = openSlots === 0 ? 0 : Math.max(0, purseRemaining - reserveHeld);
+
+  return {
+    roster,
+    retainedCount,
+    filledSlots,
+    openSlots,
+    reserveSlots,
+    reserveHeld,
+    purseRemaining,
+    maxPermittedBid,
+    rtmCardsRemaining: Math.max(0, Number(team.rtmCardsRemaining) || 0)
+  };
+}
+
+export function getEffectivePlayerBasePrice(player, config, roundType = 'MAIN') {
+  if (roundType === 'UNSOLD') {
+    if (player && player.customBasePrice !== null && player.customBasePrice !== undefined && player.customBasePrice !== '') {
+      const custom = Math.max(0, Number(player.customBasePrice) || 0);
+      const std = Math.max(1, Number(config.stdBasePrice) || 2000);
+      const ratio = Number(config.unsoldBasePrice) / std;
+      if (Number.isFinite(ratio) && ratio >= 0 && ratio < 1 && custom > Number(config.unsoldBasePrice)) {
+        return Math.max(0, Math.round(custom * ratio));
+      }
+      return Math.min(custom, Math.max(0, Number(config.unsoldBasePrice) || custom));
+    }
+    return Math.max(0, Number(config.unsoldBasePrice) || 0);
+  }
+
+  if (player && player.customBasePrice !== null && player.customBasePrice !== undefined && player.customBasePrice !== '') {
+    return Math.max(0, Number(player.customBasePrice) || 0);
+  }
+  return Math.max(0, Number(config.stdBasePrice) || 0);
+}
+
+export function getBidStepInfo(liveState, player, config) {
+  const basePrice =
+    liveState?.currentPlayerId && Number.isFinite(Number(liveState.basePrice))
+      ? Math.max(0, Number(liveState.basePrice))
+      : getEffectivePlayerBasePrice(player, config, liveState?.roundType || 'MAIN');
+
+  if (!liveState || !liveState.highestTeamId) {
+    return {
+      isOpeningBid: true,
+      increment: 0,
+      nextBidAmount: basePrice
+    };
+  }
+
+  const currentBid = Math.max(0, Number(liveState.currentBid) || 0);
+  const slabs = Array.isArray(config?.bidSlabs) && config.bidSlabs.length > 0
+    ? [...config.bidSlabs].sort((a, b) => a.upTo - b.upTo)
+    : [{ upTo: 1000000, increment: 500 }];
+
+  let chosen = slabs[slabs.length - 1];
+  for (const slab of slabs) {
+    if (currentBid < Number(slab.upTo)) {
+      chosen = slab;
+      break;
+    }
+  }
+  const inc = Math.max(1, Number(chosen.increment) || 500);
+  return {
+    isOpeningBid: false,
+    increment: inc,
+    nextBidAmount: currentBid + inc
+  };
+}
+
+export function presentNextPlayer(auction, nowMs = Date.now()) {
+  const config = normalizeConfig(auction.config);
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const teams = Array.isArray(auction.teams) ? auction.teams : [];
+  const live = auction.live_state || createDefaultLiveState();
+
+  // Check if all teams already filled their squads
+  const allFull = teams.length > 0 && teams.every((t) => computeTeamMetrics(t, players, config, live.roundType).openSlots === 0);
+  if (allFull) {
+    live.phase = 'COMPLETED';
+    live.currentPlayerId = null;
+    live.highestTeamId = null;
+    live.highestTeamName = '';
+    live.roundEndsAt = null;
+    live.lastEventMsg = 'All franchises have completed their rosters. Auction Complete!';
+    auction.status = 'COMPLETED';
+    auction.live_state = live;
+    return auction;
+  }
+
+  // Prefer MAIN POOL first
+  let poolCandidates = players
+    .filter((p) => p.status === 'POOL')
+    .sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+
+  if (poolCandidates.length > 0) {
+    live.roundType = 'MAIN';
+    auction.status = 'LIVE';
+    const nextP = poolCandidates[0];
+    nextP.status = 'ON_BLOCK';
+    const base = getEffectivePlayerBasePrice(nextP, config, 'MAIN');
+    live.phase = 'BIDDING';
+    live.currentPlayerId = nextP.id;
+    live.basePrice = base;
+    live.currentBid = base;
+    live.highestTeamId = null;
+    live.highestTeamName = '';
+    live.bidHistory = [];
+    live.rtmTeamId = null;
+    live.rtmTeamName = '';
+    live.rtmOriginalBidderId = null;
+    live.rtmCounterAllowed = false;
+    live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
+    live.pausedRemainingSec = 0;
+    live.lastEventMsg = `${nextP.name} presented to the Bidding Table (Base: ${base} PTS).`;
+    auction.live_state = live;
+    return auction;
+  }
+
+  // Main pool finished -> automatic Unsold Pool Re-Entry (convert UNSOLD -> UNSOLD_QUEUE if coming from MAIN)
+  if (live.roundType === 'MAIN') {
+    const unsoldList = players.filter((p) => p.status === 'UNSOLD');
+    if (unsoldList.length > 0) {
+      unsoldList.forEach((p) => {
+        p.status = 'UNSOLD_QUEUE';
+      });
+      live.roundType = 'UNSOLD';
+      auction.status = 'UNSOLD_ROUND';
+    }
+  }
+
+  const unsoldQueue = players
+    .filter((p) => p.status === 'UNSOLD_QUEUE')
+    .sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+
+  if (unsoldQueue.length > 0) {
+    live.roundType = 'UNSOLD';
+    auction.status = 'UNSOLD_ROUND';
+    const nextP = unsoldQueue[0];
+    nextP.status = 'ON_BLOCK';
+    const base = getEffectivePlayerBasePrice(nextP, config, 'UNSOLD');
+    live.phase = 'BIDDING';
+    live.currentPlayerId = nextP.id;
+    live.basePrice = base;
+    live.currentBid = base;
+    live.highestTeamId = null;
+    live.highestTeamName = '';
+    live.bidHistory = [];
+    live.rtmTeamId = null;
+    live.rtmTeamName = '';
+    live.rtmOriginalBidderId = null;
+    live.rtmCounterAllowed = false;
+    live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
+    live.pausedRemainingSec = 0;
+    live.lastEventMsg = `UNSOLD POOL RE-ENTRY: ${nextP.name} enters at ${base} PTS.`;
+    auction.live_state = live;
+    return auction;
+  }
+
+  // Nothing left to present
+  live.phase = 'COMPLETED';
+  live.currentPlayerId = null;
+  live.highestTeamId = null;
+  live.highestTeamName = '';
+  live.roundEndsAt = null;
+  live.lastEventMsg = 'All players in Main Pool and Unsold List have been processed.';
+  auction.status = 'COMPLETED';
+  auction.live_state = live;
+  return auction;
+}
+
+export function finalizePlayerSale(auction, winnerTeamId, finalPrice, viaRtm = false, nowMs = Date.now()) {
+  const teams = Array.isArray(auction.teams) ? auction.teams : [];
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const live = auction.live_state || createDefaultLiveState();
+  const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
+  const winnerTeam = teams.find((t) => t.id === winnerTeamId);
+
+  if (!currentPlayer || !winnerTeam) {
+    return presentNextPlayer(auction, nowMs);
+  }
+
+  const price = Math.max(0, Math.floor(Number(finalPrice) || 0));
+  winnerTeam.purseRemaining = Math.max(0, (Number(winnerTeam.purseRemaining) || 0) - price);
+  if (viaRtm) {
+    winnerTeam.rtmCardsRemaining = Math.max(0, (Number(winnerTeam.rtmCardsRemaining) || 0) - 1);
+    winnerTeam.rtmUsed = (Number(winnerTeam.rtmUsed) || 0) + 1;
+  }
+
+  currentPlayer.status = 'SOLD';
+  currentPlayer.soldToTeamId = winnerTeam.id;
+  currentPlayer.soldToTeamName = winnerTeam.name;
+  currentPlayer.soldPrice = price;
+  currentPlayer.viaRtm = Boolean(viaRtm);
+
+  const label = viaRtm ? 'SOLD VIA RTM' : 'SOLD';
+  live.lastEventMsg = `${label}: ${currentPlayer.name} → ${winnerTeam.name} for ${price.toLocaleString()} PTS!`;
+
+  return presentNextPlayer(auction, nowMs);
+}
+
+export function markCurrentPlayerUnsold(auction, nowMs = Date.now()) {
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const live = auction.live_state || createDefaultLiveState();
+  const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
+
+  if (currentPlayer) {
+    if (live.roundType === 'UNSOLD') {
+      currentPlayer.status = 'UNSOLD_FINAL';
+      live.lastEventMsg = `UNSOLD (Final): ${currentPlayer.name} received no bids in the Unsold Pool.`;
+    } else {
+      currentPlayer.status = 'UNSOLD';
+      live.lastEventMsg = `UNSOLD: ${currentPlayer.name} moved to the Unsold List for post-round re-entry.`;
+    }
+  }
+
+  return presentNextPlayer(auction, nowMs);
+}
+
+export function settleCurrentLot(auction, nowMs = Date.now()) {
+  const config = normalizeConfig(auction.config);
+  const teams = Array.isArray(auction.teams) ? auction.teams : [];
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const live = auction.live_state || createDefaultLiveState();
+
+  if (live.phase !== 'BIDDING' || !live.currentPlayerId) return auction;
+  const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
+  if (!currentPlayer) return presentNextPlayer(auction, nowMs);
+
+  if (!live.highestTeamId) {
+    return markCurrentPlayerUnsold(auction, nowMs);
+  }
+
+  // Check IPL-style RTM eligibility (released player whose previous franchise can match)
+  const prevTeamId = currentPlayer.previousTeamId;
+  if (prevTeamId && prevTeamId !== live.highestTeamId) {
+    const prevTeam = teams.find((t) => t.id === prevTeamId);
+    if (prevTeam) {
+      const metrics = computeTeamMetrics(prevTeam, players, config, live.roundType);
+      if (metrics.rtmCardsRemaining > 0 && metrics.openSlots > 0 && metrics.maxPermittedBid >= Number(live.currentBid)) {
+        live.phase = 'RTM_PENDING';
+        live.rtmTeamId = prevTeam.id;
+        live.rtmTeamName = prevTeam.name;
+        live.rtmOriginalBidderId = live.highestTeamId;
+        live.rtmCounterAllowed = true;
+        live.roundEndsAt = null;
+        live.lastEventMsg = `RTM PROMPT: ${prevTeam.name} may exercise their RTM Card for ${currentPlayer.name} (${Number(live.currentBid).toLocaleString()} PTS).`;
+        auction.live_state = live;
+        return auction;
+      }
+    }
+  }
+
+  return finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, nowMs);
+}
+
+export function resolveTimerIfElapsed(auction, nowMs = Date.now()) {
+  const live = auction?.live_state;
+  if (!live || live.phase !== 'BIDDING' || !live.roundEndsAt) return { changed: false, auction };
+  const endMs = new Date(live.roundEndsAt).getTime();
+  if (!Number.isFinite(endMs) || nowMs < endMs) {
+    return { changed: false, auction };
+  }
+  settleCurrentLot(auction, nowMs);
+  return { changed: true, auction };
+}
+
+export function placeTeamBid(auction, teamId, nowMs = Date.now()) {
+  const config = normalizeConfig(auction.config);
+  const teams = Array.isArray(auction.teams) ? auction.teams : [];
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const live = auction.live_state || createDefaultLiveState();
+
+  if (live.phase !== 'BIDDING' || !live.currentPlayerId) {
+    return { ok: false, status: 400, error: 'Bidding is not active right now.' };
+  }
+
+  const endMs = live.roundEndsAt ? new Date(live.roundEndsAt).getTime() : Infinity;
+  if (Number.isFinite(endMs) && nowMs >= endMs) {
+    settleCurrentLot(auction, nowMs);
+    return { ok: false, status: 409, error: 'Timer expired for this lot.', settled: true };
+  }
+
+  const team = teams.find((t) => t.id === teamId);
+  if (!team) return { ok: false, status: 404, error: 'Team not found.' };
+  if (live.highestTeamId === team.id) {
+    return { ok: false, status: 400, error: 'Your team already holds the highest bid.' };
+  }
+
+  const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
+  const metrics = computeTeamMetrics(team, players, config, live.roundType);
+  if (metrics.openSlots <= 0) {
+    return { ok: false, status: 400, error: `${team.name} squad is already full (${config.squadSize}/${config.squadSize}).` };
+  }
+
+  const stepInfo = getBidStepInfo(live, currentPlayer, config);
+  const nextBid = stepInfo.nextBidAmount;
+
+  if (nextBid > metrics.maxPermittedBid) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Bid (${nextBid.toLocaleString()} PTS) exceeds max permitted bid (${metrics.maxPermittedBid.toLocaleString()} PTS — ${metrics.reserveHeld.toLocaleString()} PTS mandatory reserve held).`
+    };
+  }
+
+  live.currentBid = nextBid;
+  live.highestTeamId = team.id;
+  live.highestTeamName = team.name;
+  live.bidHistory = [
+    {
+      teamId: team.id,
+      teamName: team.name,
+      teamTag: team.tag || team.name.slice(0, 4).toUpperCase(),
+      teamColor: team.color || '#22d3ee',
+      amount: nextBid,
+      at: new Date(nowMs).toISOString()
+    },
+    ...(Array.isArray(live.bidHistory) ? live.bidHistory.slice(0, 29) : [])
+  ];
+
+  const remainingMs = live.roundEndsAt ? Math.max(0, new Date(live.roundEndsAt).getTime() - nowMs) : 0;
+  const resetMs = Math.max(remainingMs, config.bidIncrementResetSec * 1000);
+  live.roundEndsAt = new Date(nowMs + resetMs).toISOString();
+  live.lastEventMsg = `${team.name} bids ${nextBid.toLocaleString()} PTS for ${currentPlayer?.name || 'player'}.`;
+  auction.live_state = live;
+
+  return { ok: true, amount: nextBid };
+}
+
+export function sanitizeAuctionForClient(auction, authContext = { role: 'audience', claimedTeamId: null }) {
+  const config = normalizeConfig(auction.config);
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const teams = Array.isArray(auction.teams) ? auction.teams : [];
+  const live = auction.live_state || createDefaultLiveState();
+
+  const currentPlayer = players.find((p) => p.id === live.currentPlayerId) || null;
+  const stepInfo = getBidStepInfo(live, currentPlayer, config);
+
+  const safeTeams = teams.map((t) => {
+    const metrics = computeTeamMetrics(t, players, config, live.roundType);
+    const activeSkills = metrics.roster.map((p) => p.activeSkill).filter(Boolean);
+    const hasDuplicateSkill = activeSkills.length !== new Set(activeSkills.map((s) => s.toLowerCase())).size;
+
+    return {
+      id: t.id,
+      name: t.name,
+      tag: t.tag || t.name.slice(0, 4).toUpperCase(),
+      color: t.color || '#22d3ee',
+      purseTotal: Number(t.purseTotal) || config.purseCap,
+      purseRemaining: metrics.purseRemaining,
+      rtmCardsRemaining: metrics.rtmCardsRemaining,
+      rtmUsed: Number(t.rtmUsed) || 0,
+      hasOwnerPassword: Boolean(t.ownerPassHash),
+      filledSlots: metrics.filledSlots,
+      openSlots: metrics.openSlots,
+      retainedCount: metrics.retainedCount,
+      reserveSlots: metrics.reserveSlots,
+      reserveHeld: metrics.reserveHeld,
+      maxPermittedBid: metrics.maxPermittedBid,
+      hasDuplicateSkill,
+      roster: metrics.roster
+    };
+  });
+
+  const safePlayers = players.map((p) => ({
+    ...p,
+    effectiveBasePrice: getEffectivePlayerBasePrice(p, config, live.roundType)
+  }));
+
+  return {
+    id: auction.id,
+    title: auction.title,
+    status: auction.status,
+    updatedAt: auction.updated_at,
+    viewerRole: authContext.role || 'audience',
+    claimedTeamId: authContext.claimedTeamId || null,
+    config,
+    teams: safeTeams,
+    players: safePlayers,
+    liveState: {
+      ...live,
+      nextBidAmount: stepInfo.nextBidAmount,
+      nextBidIncrement: stepInfo.increment,
+      isOpeningBid: stepInfo.isOpeningBid
+    },
+    currentPlayer
+  };
+}

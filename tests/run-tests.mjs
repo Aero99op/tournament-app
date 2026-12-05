@@ -9,6 +9,7 @@ import googleAuthHandler from '../api/auth/google.js';
 import tournamentsHandler from '../api/tournaments.js';
 import registerSquadHandler from '../api/register-squad.js';
 import scanGmailHandler from '../api/scan-gmail-payments.js';
+import auctionHandler from '../api/auction.js';
 
 const otpSendHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/otp-send', query: { ...(req.query || {}), action: 'otp-send' } }, res);
 const otpVerifyHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/otp-verify', query: { ...(req.query || {}), action: 'otp-verify' } }, res);
@@ -111,7 +112,8 @@ function createMemorySupabase() {
     user_profiles: [],
     tournaments: [],
     organizer_integrations: [],
-    sms_alerts: []
+    sms_alerts: [],
+    auctions: []
   };
   let nextTourneyId = 100;
 
@@ -562,3 +564,350 @@ test('Strict RBAC: Players cannot create/edit/delete tournaments or access Gmail
     mem.restore();
   }
 });
+
+test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhurandhar), Audience isolation, Reserve Formula & IPL RTM + Unsold Re-Entry', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    // 1. Create Auction with custom Management Password + CPL Rulebook Preset (editable anytime)
+    const aucCreateRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'CPL Season 4 Mega Auction',
+          managementPassword: 'MgmtSecret#2026',
+          useCplPreset: true
+        }
+      }),
+      aucCreateRes
+    );
+    assert.equal(aucCreateRes.statusCode, 201);
+    const aucId = aucCreateRes.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(aucCreateRes);
+    assert.equal(aucCreateRes.body.auction.viewerRole, 'management');
+
+    // Verify password hashes are NEVER leaked on public Audience GET
+    const audGet = createRes();
+    await auctionHandler(createReq({ method: 'GET', url: `/api/auction?id=${aucId}`, query: { id: aucId } }), audGet);
+    assert.equal(audGet.statusCode, 200);
+    assert.equal(audGet.body.auction.viewerRole, 'audience');
+    assert.equal(audGet.body.auction.management_pass_hash, undefined);
+
+    // Audience cannot mutate rules or bid (403)
+    const audMutate = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', body: { action: 'update-config', auctionId: aucId, title: 'Hacked' } }),
+      audMutate
+    );
+    assert.equal(audMutate.statusCode, 403);
+
+    const audBid = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', body: { action: 'place-bid', auctionId: aucId } }),
+      audBid
+    );
+    assert.equal(audBid.statusCode, 403);
+
+    // 2. Management creates Team Dhurandhar & Team Phoenix with Owner Passwords
+    const addDhu = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Team Dhurandhar',
+          tag: 'DHU',
+          ownerPassword: 'dhu-pass-99'
+        }
+      }),
+      addDhu
+    );
+    assert.equal(addDhu.statusCode, 200);
+    const dhuTeam = addDhu.body.auction.teams.find((t) => t.name === 'Team Dhurandhar');
+    assert.ok(dhuTeam);
+    assert.equal(dhuTeam.ownerPassHash, undefined);
+    assert.equal(dhuTeam.hasOwnerPassword, true);
+    assert.equal(dhuTeam.maxPermittedBid, 54000); // 60,000 - (3 remaining slots * 2,000)
+
+    const addPhx = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Team Phoenix',
+          tag: 'PHX',
+          ownerPassword: 'phx-pass-88'
+        }
+      }),
+      addPhx
+    );
+    assert.equal(addPhx.statusCode, 200);
+    const phxTeam = addPhx.body.auction.teams.find((t) => t.name === 'Team Phoenix');
+
+    // 3. Management unlocks custom pricing check: set custom base price on Player 1 (unsold test), release Player 2 (RTM test), retain Player 3 on Dhurandhar
+    const addPlayersRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          players: [
+            { name: 'Skip_Guy', uid: '101', role: 'Flex', activeSkill: 'Alok', loadout: 'Bonfire' },
+            {
+              name: 'Released_Star',
+              uid: '102',
+              role: 'Rusher',
+              activeSkill: 'Tatsuya',
+              loadout: 'Armor Crate',
+              customBasePrice: 2000,
+              previousTeamId: dhuTeam.id,
+              previousPrice: 12000
+            },
+            {
+              name: 'Retained_Cap',
+              uid: '103',
+              role: 'IGL',
+              activeSkill: 'K',
+              loadout: 'Supply Crate',
+              previousTeamId: dhuTeam.id,
+              previousPrice: 10000
+            }
+          ]
+        }
+      }),
+      addPlayersRes
+    );
+    assert.equal(addPlayersRes.statusCode, 200);
+    const retainedPlayer = addPlayersRes.body.auction.players.find((p) => p.name === 'Retained_Cap');
+
+    // Retain Retained_Cap on Team Dhurandhar (deducts 10,000 PTS -> 50,000 left; 3 open slots -> 4,000 reserve -> 46,000 max bid)
+    const retainRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'edit-player',
+          auctionId: aucId,
+          playerId: retainedPlayer.id,
+          retainForTeamId: dhuTeam.id,
+          retainCost: 10000
+        }
+      }),
+      retainRes
+    );
+    assert.equal(retainRes.statusCode, 200);
+    const dhuAfterRetain = retainRes.body.auction.teams.find((t) => t.id === dhuTeam.id);
+    assert.equal(dhuAfterRetain.purseRemaining, 50000);
+    assert.equal(dhuAfterRetain.filledSlots, 1);
+    assert.equal(dhuAfterRetain.reserveHeld, 4000);
+    assert.equal(dhuAfterRetain.maxPermittedBid, 46000);
+
+    // 4. Visitor claims Team Dhurandhar using its password (wrong password fails 401; correct succeeds)
+    const badClaim = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'unlock-owner', auctionId: aucId, teamName: 'Team Dhurandhar', password: 'wrong' }
+      }),
+      badClaim
+    );
+    assert.equal(badClaim.statusCode, 401);
+
+    const claimDhu = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'unlock-owner', auctionId: aucId, teamName: 'Team Dhurandhar', password: 'dhu-pass-99' }
+      }),
+      claimDhu
+    );
+    assert.equal(claimDhu.statusCode, 200);
+    assert.equal(claimDhu.body.viewerRole, 'owner');
+    assert.equal(claimDhu.body.claimedTeamId, dhuTeam.id);
+    const dhuCookie = extractCookiesHeader(claimDhu);
+
+    const claimPhx = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'unlock-owner', auctionId: aucId, teamId: phxTeam.id, password: 'phx-pass-88' }
+      }),
+      claimPhx
+    );
+    assert.equal(claimPhx.statusCode, 200);
+    const phxCookie = extractCookiesHeader(claimPhx);
+
+    // 5. Management starts auction -> Skip_Guy presented -> marked UNSOLD
+    const startRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'START' }
+      }),
+      startRes
+    );
+    assert.equal(startRes.statusCode, 200);
+    assert.equal(startRes.body.auction.currentPlayer.name, 'Skip_Guy');
+    assert.equal(startRes.body.auction.liveState.nextBidAmount, 2000);
+
+    const unsoldCmd = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_UNSOLD' }
+      }),
+      unsoldCmd
+    );
+    assert.equal(unsoldCmd.statusCode, 200);
+    // Automatically advances to Released_Star!
+    assert.equal(unsoldCmd.body.auction.currentPlayer.name, 'Released_Star');
+
+    // 6. Phoenix opens bidding at 2,000 -> Dhurandhar bids 2,500 (+500 slab) -> Phoenix raises to 3,000
+    const bidPhx1 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: phxCookie },
+        body: { action: 'place-bid', auctionId: aucId }
+      }),
+      bidPhx1
+    );
+    assert.equal(bidPhx1.statusCode, 200);
+    assert.equal(bidPhx1.body.amount, 2000);
+
+    const bidDhu1 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dhuCookie },
+        body: { action: 'place-bid', auctionId: aucId }
+      }),
+      bidDhu1
+    );
+    assert.equal(bidDhu1.statusCode, 200);
+    assert.equal(bidDhu1.body.amount, 2500);
+
+    const bidPhx2 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: phxCookie },
+        body: { action: 'place-bid', auctionId: aucId }
+      }),
+      bidPhx2
+    );
+    assert.equal(bidPhx2.statusCode, 200);
+    assert.equal(bidPhx2.body.amount, 3000);
+
+    // 7. Management clicks NEXT_PLAYER (or timer expires) -> Released_Star enters RTM_PENDING for Team Dhurandhar!
+    const triggerRtm = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'NEXT_PLAYER' }
+      }),
+      triggerRtm
+    );
+    assert.equal(triggerRtm.statusCode, 200);
+    assert.equal(triggerRtm.body.auction.liveState.phase, 'RTM_PENDING');
+    assert.equal(triggerRtm.body.auction.liveState.rtmTeamId, dhuTeam.id);
+
+    // Phoenix CANNOT respond to Dhurandhar's RTM prompt (403)
+    const phxCheatRtm = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: phxCookie },
+        body: { action: 'rtm-decision', auctionId: aucId, decision: 'DECLINE' }
+      }),
+      phxCheatRtm
+    );
+    assert.equal(phxCheatRtm.statusCode, 403);
+
+    // Dhurandhar matches -> enters RTM_COUNTER -> Phoenix raises to 4,000 -> Dhurandhar accepts -> SOLD VIA RTM AND auto-transitions to UNSOLD POOL RE-ENTRY (Skip_Guy at 1,000 PTS)!
+    const dhuMatch = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dhuCookie },
+        body: { action: 'rtm-decision', auctionId: aucId, decision: 'MATCH' }
+      }),
+      dhuMatch
+    );
+    assert.equal(dhuMatch.statusCode, 200);
+    assert.equal(dhuMatch.body.auction.liveState.phase, 'RTM_COUNTER');
+
+    const phxCounter = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: phxCookie },
+        body: { action: 'rtm-counter-bid', auctionId: aucId, counterAmount: 4000 }
+      }),
+      phxCounter
+    );
+    assert.equal(phxCounter.statusCode, 200);
+    assert.equal(phxCounter.body.auction.liveState.phase, 'RTM_FINAL');
+
+    const dhuFinal = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dhuCookie },
+        body: { action: 'rtm-decision', auctionId: aucId, decision: 'ACCEPT' }
+      }),
+      dhuFinal
+    );
+    assert.equal(dhuFinal.statusCode, 200);
+    const soldStar = dhuFinal.body.auction.players.find((p) => p.name === 'Released_Star');
+    assert.equal(soldStar.status, 'SOLD');
+    assert.equal(soldStar.viaRtm, true);
+    assert.equal(soldStar.soldToTeamId, dhuTeam.id);
+    assert.equal(soldStar.soldPrice, 4000);
+
+    // Verify automatic Unsold Pool Re-Entry for Skip_Guy at 50% off (1,000 PTS)!
+    assert.equal(dhuFinal.body.auction.status, 'UNSOLD_ROUND');
+    assert.equal(dhuFinal.body.auction.liveState.roundType, 'UNSOLD');
+    assert.equal(dhuFinal.body.auction.currentPlayer.name, 'Skip_Guy');
+    assert.equal(dhuFinal.body.auction.liveState.basePrice, 1000);
+
+    // Verify Team Dhurandhar purse & RTM cards consumed cleanly (50,000 - 4,000 = 46,000; 0 RTM left)
+    const finalDhu = dhuFinal.body.auction.teams.find((t) => t.id === dhuTeam.id);
+    assert.equal(finalDhu.purseRemaining, 46000);
+    assert.equal(finalDhu.rtmCardsRemaining, 0);
+  } finally {
+    mem.restore();
+  }
+});
+

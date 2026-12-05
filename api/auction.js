@@ -1,0 +1,1098 @@
+// Consolidated Hidden Mega Auction API Endpoint
+// Handles Management auth (page/auction password), Team Owner password claiming,
+// public Audience read feed, live bidding with reserve cap & tiered slabs, Unsold Pool re-entry, and IPL RTM.
+
+import crypto from 'crypto';
+import {
+  SUPABASE_URL,
+  getSupabaseServiceKey,
+  getSigningSecret,
+  applySecurityHeaders,
+  applyCors,
+  safeEqual,
+  signToken,
+  verifyToken,
+  parseCookies,
+  isHttpsRequest,
+  buildCookie,
+  appendCookie,
+  verifyCsrfOrigin,
+  getClientIp,
+  hashIdentifier,
+  sanitizeText
+} from './_lib/security.js';
+import {
+  CPL_PRESET_CONFIG,
+  hashAuctionSecret,
+  verifyAuctionSecret,
+  normalizeConfig,
+  createDefaultLiveState,
+  computeTeamMetrics,
+  presentNextPlayer,
+  finalizePlayerSale,
+  markCurrentPlayerUnsold,
+  settleCurrentLot,
+  resolveTimerIfElapsed,
+  placeTeamBid,
+  sanitizeAuctionForClient
+} from './_lib/auction-engine.js';
+
+const authAttemptMap = new Map();
+
+function checkPasswordRateLimit(ipHash, failed = false) {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const maxFailures = 15;
+  let rec = authAttemptMap.get(ipHash);
+  if (!rec || now - rec.start > windowMs) {
+    rec = { start: now, fails: 0 };
+    authAttemptMap.set(ipHash, rec);
+  }
+  if (rec.fails >= maxFailures) return false;
+  if (failed) rec.fails += 1;
+  return true;
+}
+
+function getAuctionAuthContext(req, auctionId = '') {
+  const cookies = parseCookies(req.headers?.cookie || '');
+  const mgmtRaw = cookies.vtx_auc_mgmt;
+  const ownerRaw = cookies.vtx_auc_owner;
+
+  if (mgmtRaw) {
+    const mgmt = verifyToken(mgmtRaw);
+    if (mgmt && mgmt.purpose === 'auction_mgmt') {
+      if (!auctionId || mgmt.auctionId === '*' || mgmt.auctionId === auctionId) {
+        return { role: 'management', claimedTeamId: null, mgmtScope: mgmt.auctionId };
+      }
+    }
+  }
+
+  if (ownerRaw && auctionId) {
+    const owner = verifyToken(ownerRaw);
+    if (owner && owner.purpose === 'auction_owner' && owner.auctionId === auctionId && owner.teamId) {
+      return { role: 'owner', claimedTeamId: String(owner.teamId), mgmtScope: null };
+    }
+  }
+
+  return { role: 'audience', claimedTeamId: null, mgmtScope: null };
+}
+
+async function fetchAuctionById(auctionId, supabaseKey) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/auctions?id=eq.${encodeURIComponent(auctionId)}&select=*`,
+    {
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`
+      }
+    }
+  );
+  if (!res.ok) throw new Error(`Failed to fetch auction (${res.status})`);
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+async function listAuctionsSummary(supabaseKey) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/auctions?select=id,title,status,teams,players,created_at,updated_at&order=created_at.desc`,
+    {
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`
+      }
+    }
+  );
+  if (!res.ok) throw new Error(`Failed to list auctions (${res.status})`);
+  const rows = await res.json();
+  return (Array.isArray(rows) ? rows : []).map((row) => ({
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    teamCount: Array.isArray(row.teams) ? row.teams.length : 0,
+    playerCount: Array.isArray(row.players) ? row.players.length : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+}
+
+async function persistAuction(auction, supabaseKey) {
+  const updatedAt = new Date().toISOString();
+  auction.updated_at = updatedAt;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/auctions?id=eq.${encodeURIComponent(auction.id)}`, {
+    method: 'PATCH',
+    headers: {
+      apikey: supabaseKey,
+      Authorization: `Bearer ${supabaseKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation'
+    },
+    body: JSON.stringify({
+      title: auction.title,
+      status: auction.status,
+      management_pass_hash: auction.management_pass_hash,
+      config: auction.config,
+      teams: auction.teams,
+      players: auction.players,
+      live_state: auction.live_state,
+      updated_at: updatedAt
+    })
+  });
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => '');
+    throw new Error(`Database update failed (${res.status}): ${errTxt.slice(0, 120)}`);
+  }
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : auction;
+}
+
+function parseBulkPlayersText(rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const parsed = [];
+  for (const line of lines) {
+    // Format: Name, UID, Role, ActiveSkill, Loadout, CustomBasePrice, PreviousTeamName, PreviousPrice
+    const cols = line.split(',').map((c) => c.trim());
+    const name = sanitizeText(cols[0], 50);
+    if (!name || name.toLowerCase() === 'name') continue; // Skip header row if pasted
+
+    const uid = sanitizeText(cols[1] || '', 32);
+    const role = sanitizeText(cols[2] || 'Flex', 32) || 'Flex';
+    const activeSkill = sanitizeText(cols[3] || '', 40);
+    const loadout = sanitizeText(cols[4] || '', 40);
+    const customBaseRaw = cols[5] !== undefined && cols[5] !== '' ? Math.floor(Number(cols[5])) : null;
+    const customBasePrice =
+      customBaseRaw !== null && Number.isFinite(customBaseRaw) && customBaseRaw >= 0 ? customBaseRaw : null;
+    const previousTeamRef = sanitizeText(cols[6] || '', 50);
+    const prevPriceRaw = cols[7] !== undefined && cols[7] !== '' ? Math.floor(Number(cols[7])) : 0;
+    const previousPrice = Number.isFinite(prevPriceRaw) && prevPriceRaw >= 0 ? prevPriceRaw : 0;
+
+    parsed.push({
+      name,
+      uid,
+      role,
+      activeSkill,
+      loadout,
+      customBasePrice,
+      previousTeamRef,
+      previousPrice
+    });
+  }
+  return parsed;
+}
+
+export default async function handler(req, res) {
+  applySecurityHeaders(res);
+  applyCors(req, res, 'GET,POST,OPTIONS', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+
+  if (!verifyCsrfOrigin(req)) {
+    return res.status(403).json({ error: 'Cross-site request blocked.' });
+  }
+
+  const supabaseKey = getSupabaseServiceKey();
+
+  try {
+    if (req.method === 'GET') {
+      const requestedId = sanitizeText(req.query?.id || '', 64);
+      const listMode = req.query?.list === '1';
+
+      if (listMode || !requestedId) {
+        const summaries = await listAuctionsSummary(supabaseKey);
+        const authCheck = getAuctionAuthContext(req, requestedId);
+
+        if (listMode && !requestedId) {
+          return res.status(200).json({
+            auctions: summaries,
+            viewerRole: authCheck.role,
+            hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
+          });
+        }
+
+        const targetId = requestedId || summaries[0]?.id;
+        if (!targetId) {
+          return res.status(200).json({
+            auction: null,
+            auctions: [],
+            viewerRole: authCheck.role,
+            hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
+          });
+        }
+
+        let auction = await fetchAuctionById(targetId, supabaseKey);
+        if (!auction) {
+          return res.status(404).json({ error: 'Auction not found.' });
+        }
+        const resolved = resolveTimerIfElapsed(auction, Date.now());
+        if (resolved.changed) {
+          auction = await persistAuction(resolved.auction, supabaseKey);
+        }
+        const ctx = getAuctionAuthContext(req, auction.id);
+        return res.status(200).json({
+          auction: sanitizeAuctionForClient(auction, ctx),
+          auctions: summaries,
+          hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
+        });
+      }
+
+      let auction = await fetchAuctionById(requestedId, supabaseKey);
+      if (!auction) {
+        return res.status(404).json({ error: 'Auction not found.' });
+      }
+      const resolved = resolveTimerIfElapsed(auction, Date.now());
+      if (resolved.changed) {
+        auction = await persistAuction(resolved.auction, supabaseKey);
+      }
+      const summaries = await listAuctionsSummary(supabaseKey);
+      const ctx = getAuctionAuthContext(req, auction.id);
+      return res.status(200).json({
+        auction: sanitizeAuctionForClient(auction, ctx),
+        auctions: summaries,
+        hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
+      });
+    }
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Method not allowed.' });
+    }
+
+    if (!getSigningSecret()) {
+      return res.status(503).json({ error: 'Server cryptographic signing key is not configured.' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = sanitizeText(body.action || req.query?.action || '', 40);
+    const isSecure = isHttpsRequest(req);
+    const ipHash = hashIdentifier(getClientIp(req));
+
+    // 1. Logout Auction Role
+    if (action === 'logout-role') {
+      appendCookie(res, buildCookie('vtx_auc_mgmt', '', 0, isSecure, '/'));
+      appendCookie(res, buildCookie('vtx_auc_owner', '', 0, isSecure, '/'));
+      return res.status(200).json({ success: true, viewerRole: 'audience', claimedTeamId: null });
+    }
+
+    // 2. Unlock Management Role (Master env password or Auction-specific Management password)
+    if (action === 'unlock-management') {
+      if (!checkPasswordRateLimit(ipHash, false)) {
+        return res.status(429).json({ error: 'Too many failed password attempts. Please wait 15 minutes.' });
+      }
+
+      const password = String(body.password || '');
+      const auctionId = sanitizeText(body.auctionId || '', 64);
+      if (!password) {
+        return res.status(400).json({ error: 'Management password is required.' });
+      }
+
+      const masterPass = process.env.AUCTION_ADMIN_PASSWORD || '';
+      if (masterPass && safeEqual(password, masterPass)) {
+        const token = signToken({ purpose: 'auction_mgmt', auctionId: '*' }, 60 * 60 * 12);
+        appendCookie(res, buildCookie('vtx_auc_mgmt', token, 60 * 60 * 12, isSecure, '/'));
+        return res.status(200).json({ success: true, viewerRole: 'management', scope: '*' });
+      }
+
+      if (auctionId) {
+        const auction = await fetchAuctionById(auctionId, supabaseKey);
+        if (auction && verifyAuctionSecret(password, auction.management_pass_hash)) {
+          const token = signToken({ purpose: 'auction_mgmt', auctionId: auction.id }, 60 * 60 * 12);
+          appendCookie(res, buildCookie('vtx_auc_mgmt', token, 60 * 60 * 12, isSecure, '/'));
+          return res.status(200).json({
+            success: true,
+            viewerRole: 'management',
+            scope: auction.id,
+            auction: sanitizeAuctionForClient(auction, { role: 'management', claimedTeamId: null })
+          });
+        }
+      }
+
+      checkPasswordRateLimit(ipHash, true);
+      return res.status(401).json({ error: 'Invalid Management password.' });
+    }
+
+    // 3. Create New Auction (Management-protected)
+    if (action === 'create-auction') {
+      const ctx = getAuctionAuthContext(req, '*');
+      const masterPass = process.env.AUCTION_ADMIN_PASSWORD || '';
+      const suppliedMgmtPass = String(body.managementPassword || body.adminPassword || '');
+
+      let isAuthorizedMgmt = ctx.role === 'management';
+      if (!isAuthorizedMgmt && masterPass) {
+        if (suppliedMgmtPass && safeEqual(suppliedMgmtPass, masterPass)) {
+          isAuthorizedMgmt = true;
+        } else {
+          checkPasswordRateLimit(ipHash, true);
+          return res.status(403).json({ error: 'Valid Master Management Password is required to create an auction.' });
+        }
+      }
+
+      if (!suppliedMgmtPass && !isAuthorizedMgmt) {
+        return res.status(400).json({ error: 'Please set a Management Password (min 6 characters) to protect this auction.' });
+      }
+      if (!masterPass && suppliedMgmtPass.length < 6) {
+        return res.status(400).json({ error: 'Management Password must be at least 6 characters.' });
+      }
+
+      const title = sanitizeText(body.title, 80);
+      if (!title || title.length < 3) {
+        return res.status(400).json({ error: 'Auction title must be at least 3 characters.' });
+      }
+
+      const useCplPreset = Boolean(body.useCplPreset);
+      const baseConfig = useCplPreset ? CPL_PRESET_CONFIG : body.config || {};
+      const config = normalizeConfig(baseConfig);
+      const rawId = 'auc_' + crypto.randomBytes(5).toString('hex');
+      const passToHash = suppliedMgmtPass || masterPass || crypto.randomBytes(16).toString('hex');
+
+      const record = {
+        id: rawId,
+        title,
+        status: 'SETUP',
+        management_pass_hash: hashAuctionSecret(passToHash),
+        config,
+        teams: [],
+        players: [],
+        live_state: createDefaultLiveState()
+      };
+
+      const insRes = await fetch(`${SUPABASE_URL}/rest/v1/auctions`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation'
+        },
+        body: JSON.stringify(record)
+      });
+
+      if (!insRes.ok) {
+        const errTxt = await insRes.text().catch(() => '');
+        return res.status(502).json({ error: `Failed to create auction: ${errTxt.slice(0, 140)}` });
+      }
+
+      const inserted = await insRes.json();
+      const created = Array.isArray(inserted) && inserted.length > 0 ? inserted[0] : record;
+
+      const mgmtScope = masterPass && isAuthorizedMgmt ? '*' : created.id;
+      const mgmtToken = signToken({ purpose: 'auction_mgmt', auctionId: mgmtScope }, 60 * 60 * 12);
+      appendCookie(res, buildCookie('vtx_auc_mgmt', mgmtToken, 60 * 60 * 12, isSecure, '/'));
+
+      return res.status(201).json({
+        success: true,
+        auction: sanitizeAuctionForClient(created, { role: 'management', claimedTeamId: null })
+      });
+    }
+
+    // All remaining actions operate on a specific auctionId
+    const auctionId = sanitizeText(body.auctionId || req.query?.id || '', 64);
+    if (!auctionId) {
+      return res.status(400).json({ error: 'Missing auctionId.' });
+    }
+
+    let auction = await fetchAuctionById(auctionId, supabaseKey);
+    if (!auction) {
+      return res.status(404).json({ error: 'Auction not found.' });
+    }
+
+    // Auto-settle timer before validating subsequent live actions
+    const timerCheck = resolveTimerIfElapsed(auction, Date.now());
+    if (timerCheck.changed) {
+      auction = timerCheck.auction;
+    }
+
+    // 4. Owner Claim Team via Team Password (e.g. Team Dhurandhar)
+    if (action === 'unlock-owner') {
+      if (!checkPasswordRateLimit(ipHash, false)) {
+        return res.status(429).json({ error: 'Too many failed password attempts. Please wait 15 minutes.' });
+      }
+
+      const teamId = sanitizeText(body.teamId || '', 64);
+      const teamName = sanitizeText(body.teamName || '', 64).toLowerCase();
+      const password = String(body.password || '');
+
+      const teams = Array.isArray(auction.teams) ? auction.teams : [];
+      const team = teams.find(
+        (t) => (teamId && t.id === teamId) || (teamName && String(t.name || '').toLowerCase() === teamName)
+      );
+
+      if (!team) {
+        return res.status(404).json({ error: 'Franchise not found in this auction.' });
+      }
+      if (!team.ownerPassHash) {
+        return res.status(400).json({ error: `Management has not assigned an Owner Password for ${team.name} yet.` });
+      }
+      if (!verifyAuctionSecret(password, team.ownerPassHash)) {
+        checkPasswordRateLimit(ipHash, true);
+        return res.status(401).json({ error: `Incorrect owner password for ${team.name}.` });
+      }
+
+      // Clear any active mgmt cookie ONLY if caller explicitly switches to owner
+      if (body.switchRole) {
+        appendCookie(res, buildCookie('vtx_auc_mgmt', '', 0, isSecure, '/'));
+      }
+      const ownerToken = signToken({ purpose: 'auction_owner', auctionId: auction.id, teamId: team.id }, 60 * 60 * 12);
+      appendCookie(res, buildCookie('vtx_auc_owner', ownerToken, 60 * 60 * 12, isSecure, '/'));
+
+      if (timerCheck.changed) {
+        auction = await persistAuction(auction, supabaseKey);
+      }
+
+      return res.status(200).json({
+        success: true,
+        viewerRole: 'owner',
+        claimedTeamId: team.id,
+        claimedTeamName: team.name,
+        auction: sanitizeAuctionForClient(auction, { role: 'owner', claimedTeamId: team.id })
+      });
+    }
+
+    const ctx = getAuctionAuthContext(req, auction.id);
+
+    // 5. Place Live Bid (Claimed Owner OR Management override)
+    if (action === 'place-bid') {
+      let actingTeamId = null;
+      if (ctx.role === 'owner') {
+        actingTeamId = ctx.claimedTeamId;
+      } else if (ctx.role === 'management') {
+        actingTeamId = sanitizeText(body.teamId || '', 64);
+      } else {
+        return res.status(403).json({ error: 'Audience visitors cannot bid. Unlock a Team with its Owner Password first.' });
+      }
+
+      if (!actingTeamId) {
+        return res.status(400).json({ error: 'Select a franchise to place a bid.' });
+      }
+
+      const bidResult = placeTeamBid(auction, actingTeamId, Date.now());
+      if (!bidResult.ok) {
+        if (bidResult.settled || timerCheck.changed) {
+          auction = await persistAuction(auction, supabaseKey);
+        }
+        return res.status(bidResult.status || 400).json({
+          error: bidResult.error,
+          auction: sanitizeAuctionForClient(auction, ctx)
+        });
+      }
+
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({
+        success: true,
+        amount: bidResult.amount,
+        auction: sanitizeAuctionForClient(auction, ctx)
+      });
+    }
+
+    // 6. IPL-Style RTM Decision (Previous Team Owner OR Management)
+    if (action === 'rtm-decision') {
+      const live = auction.live_state || createDefaultLiveState();
+      if (live.phase !== 'RTM_PENDING' && live.phase !== 'RTM_FINAL') {
+        return res.status(400).json({ error: 'No active RTM prompt right now.' });
+      }
+
+      const isAllowed = ctx.role === 'management' || (ctx.role === 'owner' && ctx.claimedTeamId === live.rtmTeamId);
+      if (!isAllowed) {
+        return res.status(403).json({ error: `Only ${live.rtmTeamName || 'the RTM franchise'} owner or Management can respond to this RTM prompt.` });
+      }
+
+      const decision = String(body.decision || '').toUpperCase();
+      if (decision === 'DECLINE') {
+        finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, Date.now());
+        auction = await persistAuction(auction, supabaseKey);
+        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      }
+
+      if (live.phase === 'RTM_PENDING' && (decision === 'MATCH' || decision === 'EXERCISE')) {
+        if (live.rtmCounterAllowed) {
+          live.phase = 'RTM_COUNTER';
+          const currentPlayer = (auction.players || []).find((p) => p.id === live.currentPlayerId);
+          live.lastEventMsg = `RTM MATCHED by ${live.rtmTeamName}! ${live.highestTeamName} gets ONE final counter-bid chance for ${currentPlayer?.name || 'player'}.`;
+          auction.live_state = live;
+          auction = await persistAuction(auction, supabaseKey);
+          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+        }
+        finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
+        auction = await persistAuction(auction, supabaseKey);
+        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      }
+
+      if (live.phase === 'RTM_FINAL' && (decision === 'ACCEPT' || decision === 'MATCH')) {
+        const config = normalizeConfig(auction.config);
+        const rtmTeam = (auction.teams || []).find((t) => t.id === live.rtmTeamId);
+        const metrics = rtmTeam ? computeTeamMetrics(rtmTeam, auction.players, config, live.roundType) : null;
+        if (!metrics || metrics.maxPermittedBid < Number(live.currentBid)) {
+          return res.status(400).json({ error: 'RTM team lacks sufficient max permitted bid to match the raised price.' });
+        }
+        finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
+        auction = await persistAuction(auction, supabaseKey);
+        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      }
+
+      return res.status(400).json({ error: 'Invalid RTM decision.' });
+    }
+
+    // 7. Highest Bidder One Final Counter-Raise during RTM_COUNTER
+    if (action === 'rtm-counter-bid') {
+      const live = auction.live_state || createDefaultLiveState();
+      if (live.phase !== 'RTM_COUNTER') {
+        return res.status(400).json({ error: 'RTM counter-bid is not currently open.' });
+      }
+
+      const isAllowed =
+        ctx.role === 'management' || (ctx.role === 'owner' && ctx.claimedTeamId === live.highestTeamId);
+      if (!isAllowed) {
+        return res.status(403).json({ error: `Only ${live.highestTeamName} or Management can submit the final counter-bid.` });
+      }
+
+      if (body.pass) {
+        // Original highest bidder passes on raising -> RTM franchise wins immediately at currentBid
+        finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
+        auction = await persistAuction(auction, supabaseKey);
+        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      }
+
+      const counterAmount = Math.floor(Number(body.counterAmount));
+      if (!Number.isFinite(counterAmount) || counterAmount <= Number(live.currentBid)) {
+        return res.status(400).json({ error: `Counter-bid must be greater than ${Number(live.currentBid).toLocaleString()} PTS.` });
+      }
+
+      const config = normalizeConfig(auction.config);
+      const bidderTeam = (auction.teams || []).find((t) => t.id === live.highestTeamId);
+      const bidderMetrics = bidderTeam ? computeTeamMetrics(bidderTeam, auction.players, config, live.roundType) : null;
+      if (!bidderMetrics || counterAmount > bidderMetrics.maxPermittedBid) {
+        return res.status(400).json({
+          error: `Counter-bid exceeds ${live.highestTeamName}'s max permitted bid (${bidderMetrics?.maxPermittedBid?.toLocaleString() || 0} PTS).`
+        });
+      }
+
+      live.currentBid = counterAmount;
+      live.bidHistory = [
+        {
+          teamId: bidderTeam.id,
+          teamName: bidderTeam.name,
+          teamTag: bidderTeam.tag || bidderTeam.name.slice(0, 4).toUpperCase(),
+          teamColor: bidderTeam.color || '#f59e0b',
+          amount: counterAmount,
+          note: 'RTM COUNTER',
+          at: new Date().toISOString()
+        },
+        ...(Array.isArray(live.bidHistory) ? live.bidHistory.slice(0, 29) : [])
+      ];
+
+      // Check if RTM team can still afford counterAmount
+      const rtmTeam = (auction.teams || []).find((t) => t.id === live.rtmTeamId);
+      const rtmMetrics = rtmTeam ? computeTeamMetrics(rtmTeam, auction.players, config, live.roundType) : null;
+      if (!rtmMetrics || rtmMetrics.maxPermittedBid < counterAmount) {
+        // RTM team cannot afford counter-raise -> highest bidder wins immediately at counterAmount!
+        finalizePlayerSale(auction, live.highestTeamId, counterAmount, false, Date.now());
+        auction = await persistAuction(auction, supabaseKey);
+        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      }
+
+      live.phase = 'RTM_FINAL';
+      live.lastEventMsg = `${live.highestTeamName} raised final price to ${counterAmount.toLocaleString()} PTS! Waiting for ${live.rtmTeamName} final Accept/Decline.`;
+      auction.live_state = live;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // ==================== MANAGEMENT-ONLY ACTIONS BELOW ====================
+    if (ctx.role !== 'management') {
+      return res.status(403).json({ error: 'Management password required for this action.' });
+    }
+
+    // 8. Update Rules, Pricing & Title (Fully Unlocked)
+    if (action === 'update-config') {
+      if (body.title) {
+        const nextTitle = sanitizeText(body.title, 80);
+        if (nextTitle.length >= 2) auction.title = nextTitle;
+      }
+      if (body.newManagementPassword) {
+        const mp = String(body.newManagementPassword);
+        if (mp.length < 6) return res.status(400).json({ error: 'New management password must be at least 6 chars.' });
+        auction.management_pass_hash = hashAuctionSecret(mp);
+      }
+
+      const prevPurse = Number(auction.config?.purseCap) || 60000;
+      const nextConfig = body.useCplPreset ? { ...CPL_PRESET_CONFIG } : normalizeConfig(body.config || auction.config);
+      auction.config = nextConfig;
+
+      // Sync unassigned/fresh team purses & RTM cards if requested or while in SETUP
+      if (body.syncTeamsToConfig || auction.status === 'SETUP') {
+        const purseDiff = nextConfig.purseCap - prevPurse;
+        auction.teams = (auction.teams || []).map((t) => ({
+          ...t,
+          purseTotal: nextConfig.purseCap,
+          purseRemaining: Math.max(0, (Number(t.purseRemaining) || nextConfig.purseCap) + purseDiff),
+          rtmCardsRemaining:
+            Number(t.rtmUsed) === 0 ? nextConfig.maxRtmCards : Math.max(0, Number(t.rtmCardsRemaining) || 0)
+        }));
+      }
+
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 9. Create / Edit Franchise Team & Owner Password
+    if (action === 'upsert-team') {
+      const name = sanitizeText(body.name, 40);
+      if (!name) return res.status(400).json({ error: 'Team name is required.' });
+
+      const teams = Array.isArray(auction.teams) ? [...auction.teams] : [];
+      const config = normalizeConfig(auction.config);
+      const teamId = sanitizeText(body.teamId || '', 64) || 'tm_' + crypto.randomBytes(4).toString('hex');
+      const existingIdx = teams.findIndex((t) => t.id === teamId);
+
+      const tag = sanitizeText(body.tag || name.slice(0, 4).toUpperCase(), 8).toUpperCase();
+      const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? String(body.color) : '#22d3ee';
+      const ownerPasswordRaw = String(body.ownerPassword || '');
+
+      if (existingIdx >= 0) {
+        const existing = { ...teams[existingIdx] };
+        existing.name = name;
+        existing.tag = tag;
+        existing.color = color;
+        if (body.purseTotal !== undefined && body.purseTotal !== '') {
+          existing.purseTotal = Math.max(0, Math.floor(Number(body.purseTotal)));
+        }
+        if (body.purseRemaining !== undefined && body.purseRemaining !== '') {
+          existing.purseRemaining = Math.max(0, Math.floor(Number(body.purseRemaining)));
+        }
+        if (body.rtmCardsRemaining !== undefined && body.rtmCardsRemaining !== '') {
+          existing.rtmCardsRemaining = Math.max(0, Math.floor(Number(body.rtmCardsRemaining)));
+        }
+        if (ownerPasswordRaw) {
+          if (ownerPasswordRaw.length < 4) {
+            return res.status(400).json({ error: 'Team owner password must be at least 4 characters.' });
+          }
+          existing.ownerPassHash = hashAuctionSecret(ownerPasswordRaw);
+        }
+        teams[existingIdx] = existing;
+      } else {
+        if (!ownerPasswordRaw || ownerPasswordRaw.length < 4) {
+          return res.status(400).json({ error: 'Owner password (min 4 characters) is required when creating a team.' });
+        }
+        const purseTotal =
+          body.purseTotal !== undefined && body.purseTotal !== ''
+            ? Math.max(0, Math.floor(Number(body.purseTotal)))
+            : config.purseCap;
+        const rtmCards =
+          body.rtmCardsRemaining !== undefined && body.rtmCardsRemaining !== ''
+            ? Math.max(0, Math.floor(Number(body.rtmCardsRemaining)))
+            : config.maxRtmCards;
+
+        teams.push({
+          id: teamId,
+          name,
+          tag,
+          color,
+          purseTotal,
+          purseRemaining: purseTotal,
+          rtmCardsRemaining: rtmCards,
+          rtmUsed: 0,
+          ownerPassHash: hashAuctionSecret(ownerPasswordRaw)
+        });
+      }
+
+      auction.teams = teams;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 10. Delete Franchise Team (returns its players back to POOL cleanly)
+    if (action === 'delete-team') {
+      const teamId = sanitizeText(body.teamId || '', 64);
+      auction.teams = (auction.teams || []).filter((t) => t.id !== teamId);
+      auction.players = (auction.players || []).map((p) => {
+        if (p.soldToTeamId === teamId) {
+          return {
+            ...p,
+            status: 'POOL',
+            soldToTeamId: null,
+            soldToTeamName: '',
+            soldPrice: 0,
+            viaRtm: false
+          };
+        }
+        if (p.previousTeamId === teamId) {
+          return { ...p, previousTeamId: null, previousTeamName: '' };
+        }
+        return p;
+      });
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 11. Add Players (Single or Bulk CSV Text)
+    if (action === 'add-players') {
+      const players = Array.isArray(auction.players) ? [...auction.players] : [];
+      const teams = Array.isArray(auction.teams) ? auction.teams : [];
+      let nextOrder = players.reduce((m, p) => Math.max(m, Number(p.orderIndex) || 0), 0) + 1;
+
+      const items = Array.isArray(body.players)
+        ? body.players
+        : body.bulkText
+        ? parseBulkPlayersText(body.bulkText)
+        : [body.player || body];
+
+      if (items.length === 0) {
+        return res.status(400).json({ error: 'No valid players found to add.' });
+      }
+
+      for (const item of items.slice(0, 200)) {
+        const name = sanitizeText(item?.name, 50);
+        if (!name) continue;
+        const prevRef = sanitizeText(item?.previousTeamId || item?.previousTeamRef || '', 50);
+        const matchedPrev = teams.find(
+          (t) =>
+            t.id === prevRef ||
+            String(t.name || '').toLowerCase() === prevRef.toLowerCase() ||
+            String(t.tag || '').toLowerCase() === prevRef.toLowerCase()
+        );
+
+        const customRaw =
+          item?.customBasePrice !== null && item?.customBasePrice !== undefined && item?.customBasePrice !== ''
+            ? Math.max(0, Math.floor(Number(item.customBasePrice)))
+            : null;
+        const prevPrice = Math.max(0, Math.floor(Number(item?.previousPrice) || 0));
+
+        players.push({
+          id: 'pl_' + crypto.randomBytes(5).toString('hex'),
+          name,
+          uid: sanitizeText(item?.uid || '', 32),
+          role: sanitizeText(item?.role || 'Flex', 32) || 'Flex',
+          activeSkill: sanitizeText(item?.activeSkill || '', 40),
+          loadout: sanitizeText(item?.loadout || '', 40),
+          customBasePrice: customRaw !== null && Number.isFinite(customRaw) ? customRaw : null,
+          previousTeamId: matchedPrev ? matchedPrev.id : null,
+          previousTeamName: matchedPrev ? matchedPrev.name : '',
+          previousPrice: prevPrice,
+          status: 'POOL',
+          soldToTeamId: null,
+          soldToTeamName: '',
+          soldPrice: 0,
+          viaRtm: false,
+          orderIndex: nextOrder++
+        });
+      }
+
+      auction.players = players;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 12. Edit Player (Including Base Price, Skill, Previous Team, Retention / Manual Roster Assignment!)
+    if (action === 'edit-player') {
+      const playerId = sanitizeText(body.playerId || '', 64);
+      const players = Array.isArray(auction.players) ? [...auction.players] : [];
+      const teams = Array.isArray(auction.teams) ? [...auction.teams] : [];
+      const idx = players.findIndex((p) => p.id === playerId);
+      if (idx < 0) return res.status(404).json({ error: 'Player not found.' });
+
+      const player = { ...players[idx] };
+      if (body.name !== undefined) {
+        const nm = sanitizeText(body.name, 50);
+        if (nm) player.name = nm;
+      }
+      if (body.uid !== undefined) player.uid = sanitizeText(body.uid, 32);
+      if (body.role !== undefined) player.role = sanitizeText(body.role, 32) || 'Flex';
+      if (body.activeSkill !== undefined) player.activeSkill = sanitizeText(body.activeSkill, 40);
+      if (body.loadout !== undefined) player.loadout = sanitizeText(body.loadout, 40);
+      if (body.customBasePrice !== undefined) {
+        player.customBasePrice =
+          body.customBasePrice === '' || body.customBasePrice === null
+            ? null
+            : Math.max(0, Math.floor(Number(body.customBasePrice) || 0));
+      }
+      if (body.previousTeamId !== undefined) {
+        const pt = teams.find((t) => t.id === body.previousTeamId);
+        player.previousTeamId = pt ? pt.id : null;
+        player.previousTeamName = pt ? pt.name : '';
+      }
+      if (body.previousPrice !== undefined) {
+        player.previousPrice = Math.max(0, Math.floor(Number(body.previousPrice) || 0));
+      }
+
+      // Management Retain / Release / Manual Assignment override
+      if (body.retainForTeamId !== undefined) {
+        // Refund prior purse if player was already RETAINED or SOLD
+        if ((player.status === 'RETAINED' || player.status === 'SOLD') && player.soldToTeamId) {
+          const oldTeam = teams.find((t) => t.id === player.soldToTeamId);
+          if (oldTeam) oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+        }
+
+        if (!body.retainForTeamId) {
+          player.status = 'POOL';
+          player.soldToTeamId = null;
+          player.soldToTeamName = '';
+          player.soldPrice = 0;
+          player.viaRtm = false;
+        } else {
+          const targetTeam = teams.find((t) => t.id === body.retainForTeamId);
+          if (!targetTeam) return res.status(404).json({ error: 'Target team for retention not found.' });
+
+          const config = normalizeConfig(auction.config);
+          const metrics = computeTeamMetrics(targetTeam, players, config, auction.live_state?.roundType || 'MAIN');
+          if (config.maxRetentions > 0 && metrics.retainedCount >= config.maxRetentions) {
+            return res.status(400).json({
+              error: `${targetTeam.name} already reached max retention limit (${config.maxRetentions}).`
+            });
+          }
+
+          const retainCost =
+            body.retainCost !== undefined && body.retainCost !== ''
+              ? Math.max(0, Math.floor(Number(body.retainCost) || 0))
+              : Math.max(0, Number(player.previousPrice) || Number(config.stdBasePrice) || 0);
+
+          if (targetTeam.purseRemaining < retainCost) {
+            return res.status(400).json({ error: `${targetTeam.name} purse (${targetTeam.purseRemaining}) is less than retention cost (${retainCost}).` });
+          }
+
+          targetTeam.purseRemaining -= retainCost;
+          player.status = 'RETAINED';
+          player.soldToTeamId = targetTeam.id;
+          player.soldToTeamName = targetTeam.name;
+          player.soldPrice = retainCost;
+          player.previousTeamId = targetTeam.id;
+          player.previousTeamName = targetTeam.name;
+          player.previousPrice = retainCost;
+        }
+      }
+
+      if (body.manualStatus === 'POOL' || body.manualStatus === 'UNSOLD') {
+        if ((player.status === 'RETAINED' || player.status === 'SOLD') && player.soldToTeamId) {
+          const oldTeam = teams.find((t) => t.id === player.soldToTeamId);
+          if (oldTeam) oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+        }
+        player.status = body.manualStatus;
+        player.soldToTeamId = null;
+        player.soldToTeamName = '';
+        player.soldPrice = 0;
+        player.viaRtm = false;
+      }
+
+      if (body.manualSoldTeamId) {
+        if ((player.status === 'RETAINED' || player.status === 'SOLD') && player.soldToTeamId) {
+          const oldTeam = teams.find((t) => t.id === player.soldToTeamId);
+          if (oldTeam) oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+        }
+        const targetTeam = teams.find((t) => t.id === body.manualSoldTeamId);
+        if (!targetTeam) return res.status(404).json({ error: 'Target team not found.' });
+        const customPrice = Math.max(0, Math.floor(Number(body.manualSoldPrice) || 0));
+        targetTeam.purseRemaining = Math.max(0, (Number(targetTeam.purseRemaining) || 0) - customPrice);
+        player.status = 'SOLD';
+        player.soldToTeamId = targetTeam.id;
+        player.soldToTeamName = targetTeam.name;
+        player.soldPrice = customPrice;
+        player.viaRtm = Boolean(body.viaRtm);
+      }
+
+      players[idx] = player;
+      auction.players = players;
+      auction.teams = teams;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 13. Delete Player
+    if (action === 'delete-player') {
+      const playerId = sanitizeText(body.playerId || '', 64);
+      const players = Array.isArray(auction.players) ? auction.players : [];
+      const target = players.find((p) => p.id === playerId);
+      if (target && (target.status === 'SOLD' || target.status === 'RETAINED') && target.soldToTeamId) {
+        const tm = (auction.teams || []).find((t) => t.id === target.soldToTeamId);
+        if (tm) tm.purseRemaining = (Number(tm.purseRemaining) || 0) + (Number(target.soldPrice) || 0);
+      }
+      auction.players = players.filter((p) => p.id !== playerId);
+      if (auction.live_state?.currentPlayerId === playerId) {
+        auction.live_state = createDefaultLiveState();
+      }
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 14. Management Live Auction Flow Controls
+    if (action === 'control-auction') {
+      const cmd = String(body.command || '').toUpperCase();
+      const live = auction.live_state || createDefaultLiveState();
+      const config = normalizeConfig(auction.config);
+      const nowMs = Date.now();
+
+      if (cmd === 'START') {
+        if (!Array.isArray(auction.teams) || auction.teams.length < 2) {
+          return res.status(400).json({ error: 'Add at least 2 franchise teams before starting the auction.' });
+        }
+        if (!Array.isArray(auction.players) || !auction.players.some((p) => p.status === 'POOL' || p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE')) {
+          return res.status(400).json({ error: 'Add players to the Auction Pool before starting.' });
+        }
+        presentNextPlayer(auction, nowMs);
+      } else if (cmd === 'PAUSE') {
+        if (live.phase === 'BIDDING' && live.roundEndsAt) {
+          live.pausedRemainingSec = Math.max(1, Math.ceil((new Date(live.roundEndsAt).getTime() - nowMs) / 1000));
+          live.phase = 'PAUSED';
+          live.roundEndsAt = null;
+          live.lastEventMsg = 'Auction paused by Management.';
+          auction.status = 'PAUSED';
+          auction.live_state = live;
+        }
+      } else if (cmd === 'RESUME') {
+        if (live.phase === 'PAUSED') {
+          const sec = Math.max(5, Number(live.pausedRemainingSec) || config.lotDurationSec);
+          live.phase = 'BIDDING';
+          live.roundEndsAt = new Date(nowMs + sec * 1000).toISOString();
+          live.pausedRemainingSec = 0;
+          live.lastEventMsg = 'Auction resumed by Management.';
+          auction.status = live.roundType === 'UNSOLD' ? 'UNSOLD_ROUND' : 'LIVE';
+          auction.live_state = live;
+        }
+      } else if (cmd === 'ADD_TIME') {
+        if (live.phase === 'BIDDING') {
+          const baseEnd = live.roundEndsAt ? Math.max(nowMs, new Date(live.roundEndsAt).getTime()) : nowMs;
+          live.roundEndsAt = new Date(baseEnd + 10000).toISOString();
+          live.lastEventMsg = 'Management added +10 seconds to current lot.';
+          auction.live_state = live;
+        }
+      } else if (cmd === 'UNDO_BID') {
+        if ((live.phase === 'BIDDING' || live.phase === 'PAUSED') && Array.isArray(live.bidHistory) && live.bidHistory.length > 0) {
+          const removed = live.bidHistory.shift();
+          const prev = live.bidHistory[0] || null;
+          if (prev) {
+            live.currentBid = prev.amount;
+            live.highestTeamId = prev.teamId;
+            live.highestTeamName = prev.teamName;
+          } else {
+            live.currentBid = live.basePrice;
+            live.highestTeamId = null;
+            live.highestTeamName = '';
+          }
+          if (live.phase === 'BIDDING') {
+            live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
+          }
+          live.lastEventMsg = `Management rolled back bid (${removed.teamName} • ${removed.amount.toLocaleString()} PTS).`;
+          auction.live_state = live;
+        }
+      } else if (cmd === 'FORCE_SOLD') {
+        if (live.highestTeamId) {
+          finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, nowMs);
+        } else {
+          markCurrentPlayerUnsold(auction, nowMs);
+        }
+      } else if (cmd === 'FORCE_UNSOLD') {
+        markCurrentPlayerUnsold(auction, nowMs);
+      } else if (cmd === 'NEXT_PLAYER') {
+        if (live.phase === 'BIDDING' || live.phase === 'PAUSED') {
+          settleCurrentLot(auction, nowMs);
+        } else {
+          presentNextPlayer(auction, nowMs);
+        }
+      } else if (cmd === 'JUMP_PLAYER') {
+        const targetPid = sanitizeText(body.playerId || '', 64);
+        const players = auction.players || [];
+        const target = players.find((p) => p.id === targetPid);
+        if (!target) return res.status(404).json({ error: 'Player not found.' });
+
+        // Return current ON_BLOCK player back to POOL if unbid
+        if (live.currentPlayerId && (live.phase === 'BIDDING' || live.phase === 'PAUSED')) {
+          const curP = players.find((p) => p.id === live.currentPlayerId);
+          if (curP && curP.status === 'ON_BLOCK') {
+            curP.status = live.roundType === 'UNSOLD' ? 'UNSOLD_QUEUE' : 'POOL';
+          }
+        }
+        // Refund if re-auctioning someone previously SOLD/RETAINED
+        if ((target.status === 'SOLD' || target.status === 'RETAINED') && target.soldToTeamId) {
+          const oldTm = (auction.teams || []).find((t) => t.id === target.soldToTeamId);
+          if (oldTm) oldTm.purseRemaining = (Number(oldTm.purseRemaining) || 0) + (Number(target.soldPrice) || 0);
+        }
+
+        target.status = 'ON_BLOCK';
+        target.soldToTeamId = null;
+        target.soldToTeamName = '';
+        target.soldPrice = 0;
+        const roundType = live.roundType === 'UNSOLD' ? 'UNSOLD' : 'MAIN';
+        const base =
+          target.customBasePrice !== null && target.customBasePrice !== undefined
+            ? Number(target.customBasePrice)
+            : roundType === 'UNSOLD'
+            ? config.unsoldBasePrice
+            : config.stdBasePrice;
+
+        live.phase = 'BIDDING';
+        live.currentPlayerId = target.id;
+        live.basePrice = base;
+        live.currentBid = base;
+        live.highestTeamId = null;
+        live.highestTeamName = '';
+        live.bidHistory = [];
+        live.rtmTeamId = null;
+        live.rtmTeamName = '';
+        live.rtmOriginalBidderId = null;
+        live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
+        live.lastEventMsg = `Management brought ${target.name} directly to the Bidding Table (${base.toLocaleString()} PTS).`;
+        auction.status = roundType === 'UNSOLD' ? 'UNSOLD_ROUND' : 'LIVE';
+        auction.live_state = live;
+      } else if (cmd === 'REBUILD_UNSOLD') {
+        let requeued = 0;
+        (auction.players || []).forEach((p) => {
+          if (p.status === 'UNSOLD' || p.status === 'UNSOLD_FINAL' || p.status === 'UNSOLD_QUEUE') {
+            p.status = 'UNSOLD_QUEUE';
+            requeued++;
+          }
+        });
+        if (requeued === 0) return res.status(400).json({ error: 'No unsold players to re-enter.' });
+        live.roundType = 'UNSOLD';
+        auction.status = 'UNSOLD_ROUND';
+        presentNextPlayer(auction, nowMs);
+      } else if (cmd === 'COMPLETE') {
+        live.phase = 'COMPLETED';
+        live.currentPlayerId = null;
+        live.roundEndsAt = null;
+        live.lastEventMsg = 'Auction closed by Management.';
+        auction.status = 'COMPLETED';
+        auction.live_state = live;
+      } else if (cmd === 'RESET_AUCTION') {
+        (auction.teams || []).forEach((t) => {
+          t.purseTotal = config.purseCap;
+          t.purseRemaining = config.purseCap;
+          t.rtmCardsRemaining = config.maxRtmCards;
+          t.rtmUsed = 0;
+        });
+        (auction.players || []).forEach((p) => {
+          p.status = 'POOL';
+          p.soldToTeamId = null;
+          p.soldToTeamName = '';
+          p.soldPrice = 0;
+          p.viaRtm = false;
+        });
+        auction.status = 'SETUP';
+        auction.live_state = createDefaultLiveState();
+      } else {
+        return res.status(400).json({ error: 'Unknown control command: ' + cmd });
+      }
+
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 15. Delete Entire Auction
+    if (action === 'delete-auction') {
+      const delRes = await fetch(`${SUPABASE_URL}/rest/v1/auctions?id=eq.${encodeURIComponent(auction.id)}`, {
+        method: 'DELETE',
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`
+        }
+      });
+      if (!delRes.ok) return res.status(502).json({ error: 'Failed to delete auction.' });
+      return res.status(200).json({ success: true });
+    }
+
+    return res.status(400).json({ error: 'Unsupported auction action.' });
+  } catch (error) {
+    console.error('Auction API error:', error);
+    return res.status(500).json({ error: error.message || 'Auction API error' });
+  }
+}

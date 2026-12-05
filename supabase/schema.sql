@@ -81,3 +81,21 @@ create table if not exists public.organizer_gmail_tokens (
 
 alter table public.organizer_gmail_tokens enable row level security;
 -- Intentionally NO anon or authenticated policies: only SUPABASE_SERVICE_ROLE_KEY can access this table.
+
+-- 5. Hidden Mega Auction Rooms (Management + Team Owner Passwords + Audience Feed)
+create table if not exists public.auctions (
+  id text primary key,
+  title text not null,
+  status text not null default 'SETUP',
+  management_pass_hash text not null default '',
+  config jsonb not null default '{}'::jsonb,
+  teams jsonb not null default '[]'::jsonb,
+  players jsonb not null default '[]'::jsonb,
+  live_state jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.auctions enable row level security;
+-- Zero anon/authenticated policies: exclusively managed by signed serverless API /api/auction via SUPABASE_SERVICE_ROLE_KEY.
+

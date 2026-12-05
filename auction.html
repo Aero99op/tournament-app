@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vortex Mega Auction Room — Live Bidding &amp; Franchise OS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="auction.css">
+</head>
+
+<body>
+  <!-- TOP BROADCAST HEADER -->
+  <header class="auc-header">
+    <div class="auc-header-left">
+      <div class="auc-brand-crest">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
+      </div>
+      <div>
+        <div class="auc-brand-title" id="auc-header-title">VORTEX MEGA AUCTION</div>
+        <div class="auc-brand-sub">Live Franchise Bidding &bull; Hidden Arena Portal</div>
+      </div>
+    </div>
+
+    <div class="auc-header-center">
+      <select class="auc-select-compact" id="auc-room-selector" aria-label="Select Auction Room">
+        <option value="">Loading Auctions...</option>
+      </select>
+      <span class="auc-status-pill setup" id="auc-status-pill">SETUP</span>
+      <button type="button" class="auc-btn-ghost" id="btn-copy-auc-link" title="Copy Direct Hidden Link">Copy Link</button>
+    </div>
+
+    <div class="auc-header-right">
+      <div class="auc-role-badge audience" id="auc-role-badge">AUDIENCE</div>
+      <button type="button" class="auc-btn-outline" id="btn-open-owner-modal">Claim Team (Owner)</button>
+      <button type="button" class="auc-btn-gold" id="btn-open-mgmt-modal">Management Login</button>
+      <button type="button" class="auc-btn-danger-sm" id="btn-auc-logout" style="display:none;">Exit Role</button>
+    </div>
+  </header>
+
+  <main class="auc-main">
+    <!-- EMPTY STATE (WHEN NO AUCTION EXISTS YET) -->
+    <section class="auc-empty-hero" id="auc-empty-state" style="display:none;">
+      <div class="auc-empty-card">
+        <div class="auc-empty-icon">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>
+        </div>
+        <h1>No Active Mega Auction Found</h1>
+        <p>This private auction portal hosts live franchise bidding, RTM cards, retention caps, and automated unsold re-entry. Management must create an auction room to begin.</p>
+        <div class="auc-empty-actions">
+          <button type="button" class="auc-btn-gold" id="btn-empty-create-auc">Create New Auction (Management)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACTIVE AUCTION WORKSPACE -->
+    <div id="auc-live-workspace" style="display:none;">
+      <!-- LIVE BIDDING BROADCAST STAGE -->
+      <section class="auc-stage-grid">
+        <!-- LEFT / CENTER: BIDDING TABLE -->
+        <div class="auc-table-card">
+          <div class="auc-table-topbar">
+            <div class="auc-round-badges">
+              <span class="auc-pill-info" id="auc-round-type-pill">MAIN POOL</span>
+              <span class="auc-pill-muted" id="auc-queue-counter">0 Queued &bull; 0 Unsold</span>
+            </div>
+            <div class="auc-timer-box" id="auc-timer-box">
+              <span class="auc-timer-label">LOT TIMER</span>
+              <strong class="auc-timer-val" id="auc-timer-seconds">--s</strong>
+            </div>
+          </div>
+          <div class="auc-timer-track">
+            <div class="auc-timer-fill" id="auc-timer-bar" style="width:0%;"></div>
+          </div>
+
+          <!-- PLAYER SPOTLIGHT AREA -->
+          <div class="auc-spotlight" id="auc-player-spotlight">
+            <div class="auc-spotlight-idle" id="auc-spotlight-idle">
+              <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
+              <p id="auc-idle-sub">Management has not presented the next player yet.</p>
+            </div>
+
+            <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
+              <div class="auc-player-identity">
+                <div class="auc-player-avatar" id="auc-cur-avatar">P</div>
+                <div class="auc-player-meta">
+                  <div class="auc-player-tags">
+                    <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
+                    <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM ELIGIBLE</span>
+                  </div>
+                  <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
+                  <div class="auc-player-sub">
+                    <span>UID: <strong id="auc-cur-uid">-</strong></span>
+                    <span id="auc-cur-skill-wrap">&bull; Skill: <strong id="auc-cur-skill">-</strong></span>
+                    <span id="auc-cur-loadout-wrap">&bull; Loadout: <strong id="auc-cur-loadout">-</strong></span>
+                  </div>
+                  <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
+                </div>
+              </div>
+
+              <div class="auc-bid-telemetry">
+                <div class="auc-telemetry-box">
+                  <span class="t-label">BASE PRICE</span>
+                  <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
+                </div>
+                <div class="auc-telemetry-box highlight">
+                  <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
+                  <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
+                  <span class="t-sub" id="auc-cur-leader">No bids yet</span>
+                </div>
+                <div class="auc-telemetry-box">
+                  <span class="t-label">NEXT VALID BID</span>
+                  <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
+                  <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- INTERACTIVE RTM BANNER (RTM_PENDING / RTM_COUNTER / RTM_FINAL) -->
+          <div class="auc-rtm-banner" id="auc-rtm-banner" style="display:none;">
+            <div class="auc-rtm-head">
+              <span class="auc-rtm-pill">RIGHT TO MATCH (RTM) ACTIVE</span>
+              <strong id="auc-rtm-headline">Previous franchise decision pending</strong>
+            </div>
+            <p class="auc-rtm-desc" id="auc-rtm-desc"></p>
+            <div class="auc-rtm-controls" id="auc-rtm-controls"></div>
+          </div>
+
+          <!-- LIVE EVENT TICKER STRIP -->
+          <div class="auc-event-strip" id="auc-last-event-msg">
+            Welcome to Vortex Mega Auction.
+          </div>
+
+          <!-- OWNER BIDDING CONSOLE (VISIBLE WHEN CLAIMED OWNER OR MANAGEMENT OVERRIDE) -->
+          <div class="auc-owner-deck" id="auc-owner-deck" style="display:none;">
+            <div class="auc-owner-deck-header">
+              <div>
+                <span class="auc-owner-kicker" id="auc-deck-kicker">FRANCHISE BIDDING CONSOLE</span>
+                <h3 id="auc-deck-team-name">Team Dhurandhar</h3>
+              </div>
+              <div class="auc-mgmt-bid-picker" id="auc-mgmt-bid-picker" style="display:none;">
+                <label for="auc-mgmt-team-select">Bid As Team:</label>
+                <select class="auc-select-compact" id="auc-mgmt-team-select"></select>
+              </div>
+            </div>
+
+            <div class="auc-owner-metrics">
+              <div class="om-item">
+                <span>REMAINING PURSE</span>
+                <strong id="auc-deck-purse">60,000 PTS</strong>
+              </div>
+              <div class="om-item">
+                <span>OPEN SLOTS</span>
+                <strong id="auc-deck-slots">4 / 4</strong>
+              </div>
+              <div class="om-item">
+                <span>MANDATORY RESERVE</span>
+                <strong id="auc-deck-reserve">6,000 PTS</strong>
+              </div>
+              <div class="om-item accent">
+                <span>MAX PERMITTED BID</span>
+                <strong id="auc-deck-max-bid">54,000 PTS</strong>
+              </div>
+              <div class="om-item">
+                <span>RTM CARD</span>
+                <strong id="auc-deck-rtm">1 LEFT</strong>
+              </div>
+            </div>
+
+            <div class="auc-owner-action-row">
+              <button type="button" class="auc-btn-bid-primary" id="btn-place-bid">
+                PLACE BID
+              </button>
+              <div class="auc-bid-guard-reason" id="auc-bid-guard-msg"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: LIVE BID FEED & ACTIVE RULEBOOK -->
+        <aside class="auc-side-column">
+          <div class="auc-panel">
+            <div class="auc-panel-head">
+              <h3>Live Bid Feed</h3>
+              <span class="auc-live-dot">LIVE</span>
+            </div>
+            <div class="auc-bid-feed" id="auc-bid-feed">
+              <div class="auc-muted-empty">No bids placed in this lot yet.</div>
+            </div>
+          </div>
+
+          <div class="auc-panel">
+            <div class="auc-panel-head">
+              <h3>Active Auction Regulations</h3>
+              <span class="auc-pill-muted" id="auc-rules-preset-badge">Custom</span>
+            </div>
+            <div class="auc-rules-summary" id="auc-rules-summary"></div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- MANAGEMENT COMMAND CENTER (STRICTLY MANAGEMENT-ONLY) -->
+      <section class="auc-mgmt-dock" id="auc-mgmt-dock" style="display:none;">
+        <div class="auc-mgmt-dock-header">
+          <div>
+            <span class="auc-role-badge management" style="margin-bottom:4px;">MANAGEMENT COMMAND CENTER</span>
+            <h2>Full Auction Control, Teams, Player Pool &amp; Pricing System</h2>
+          </div>
+          <div class="auc-mgmt-tabs" id="auc-mgmt-tabs">
+            <button type="button" class="auc-tab-btn active" data-mgmt-tab="tab-mgmt-hammer">Live Hammer</button>
+            <button type="button" class="auc-tab-btn" data-mgmt-tab="tab-mgmt-teams">Teams &amp; Passwords</button>
+            <button type="button" class="auc-tab-btn" data-mgmt-tab="tab-mgmt-pool">Player Pool</button>
+            <button type="button" class="auc-tab-btn" data-mgmt-tab="tab-mgmt-rules">Rules &amp; Pricing</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: LIVE HAMMER CONTROLS -->
+        <div class="auc-mgmt-tab-panel active" id="tab-mgmt-hammer">
+          <div class="auc-hammer-grid">
+            <button type="button" class="auc-btn-primary" data-auc-cmd="START">Start / Present Next Player</button>
+            <button type="button" class="auc-btn-outline" data-auc-cmd="PAUSE">Pause Timer</button>
+            <button type="button" class="auc-btn-outline" data-auc-cmd="RESUME">Resume Timer</button>
+            <button type="button" class="auc-btn-outline" data-auc-cmd="ADD_TIME">+10s Timer</button>
+            <button type="button" class="auc-btn-outline" data-auc-cmd="UNDO_BID">Undo Last Bid</button>
+            <button type="button" class="auc-btn-emerald" data-auc-cmd="FORCE_SOLD">Hammer SOLD Now</button>
+            <button type="button" class="auc-btn-warn" data-auc-cmd="FORCE_UNSOLD">Mark UNSOLD</button>
+            <button type="button" class="auc-btn-outline" data-auc-cmd="NEXT_PLAYER">Settle &amp; Next Player</button>
+            <button type="button" class="auc-btn-outline" data-auc-cmd="REBUILD_UNSOLD">Start / Re-run Unsold Pool</button>
+            <button type="button" class="auc-btn-outline" id="btn-mgmt-export-csv">Export Results CSV</button>
+            <button type="button" class="auc-btn-gold" id="btn-mgmt-new-auction">+ Create Another Auction</button>
+            <button type="button" class="auc-btn-danger-sm" data-auc-cmd="RESET_AUCTION">Reset Auction State</button>
+            <button type="button" class="auc-btn-danger-sm" id="btn-mgmt-delete-auction">Delete Auction</button>
+          </div>
+        </div>
+
+        <!-- TAB 2: TEAMS & OWNER PASSWORDS -->
+        <div class="auc-mgmt-tab-panel" id="tab-mgmt-teams">
+          <div class="auc-form-card">
+            <h4>Create or Update Franchise &amp; Owner Password</h4>
+            <input type="hidden" id="mgmt-team-edit-id" value="">
+            <div class="auc-form-row-4">
+              <div>
+                <label class="auc-label" for="mgmt-team-name">Franchise Name *</label>
+                <input type="text" class="auc-input" id="mgmt-team-name" placeholder="e.g. Team Dhurandhar">
+              </div>
+              <div>
+                <label class="auc-label" for="mgmt-team-tag">Tag (2-6 chars)</label>
+                <input type="text" class="auc-input" id="mgmt-team-tag" placeholder="DHU" maxlength="6">
+              </div>
+              <div>
+                <label class="auc-label" for="mgmt-team-color">Badge Color</label>
+                <input type="color" class="auc-input auc-color-input" id="mgmt-team-color" value="#f59e0b">
+              </div>
+              <div>
+                <label class="auc-label" for="mgmt-team-pass">Owner Claim Password *</label>
+                <input type="password" class="auc-input" id="mgmt-team-pass" placeholder="Min 4 chars (leave blank to keep on edit)">
+              </div>
+            </div>
+            <div class="auc-form-row-4" style="margin-top:10px;">
+              <div>
+                <label class="auc-label" for="mgmt-team-purse">Purse Total (PTS)</label>
+                <input type="number" class="auc-input" id="mgmt-team-purse" placeholder="Auto from auction cap">
+              </div>
+              <div>
+                <label class="auc-label" for="mgmt-team-purse-rem">Purse Remaining (Edit Anytime)</label>
+                <input type="number" class="auc-input" id="mgmt-team-purse-rem" placeholder="Auto on create">
+              </div>
+              <div>
+                <label class="auc-label" for="mgmt-team-rtm">RTM Cards Remaining</label>
+                <input type="number" class="auc-input" id="mgmt-team-rtm" placeholder="Auto from rules">
+              </div>
+              <div class="auc-form-end-actions">
+                <button type="button" class="auc-btn-outline" id="btn-mgmt-cancel-team" style="display:none;">Cancel Edit</button>
+                <button type="button" class="auc-btn-gold" id="btn-mgmt-save-team">Save Franchise</button>
+              </div>
+            </div>
+          </div>
+          <div class="auc-mgmt-teams-list" id="auc-mgmt-teams-list"></div>
+        </div>
+
+        <!-- TAB 3: PLAYER POOL & BULK IMPORT -->
+        <div class="auc-mgmt-tab-panel" id="tab-mgmt-pool">
+          <div class="auc-two-col">
+            <div class="auc-form-card">
+              <h4>Add Single Player to Auction Pool</h4>
+              <div class="auc-form-row-2">
+                <div>
+                  <label class="auc-label" for="mgmt-pl-name">Player Name *</label>
+                  <input type="text" class="auc-input" id="mgmt-pl-name" placeholder="e.g. Kiryu_FF">
+                </div>
+                <div>
+                  <label class="auc-label" for="mgmt-pl-uid">In-Game UID</label>
+                  <input type="text" class="auc-input" id="mgmt-pl-uid" placeholder="77489210">
+                </div>
+              </div>
+              <div class="auc-form-row-3" style="margin-top:10px;">
+                <div>
+                  <label class="auc-label" for="mgmt-pl-role">Role</label>
+                  <select class="auc-input" id="mgmt-pl-role">
+                    <option value="IGL">IGL</option>
+                    <option value="Rusher">Rusher</option>
+                    <option value="Sniper">Sniper</option>
+                    <option value="Supporter">Supporter</option>
+                    <option value="Flex">Flex</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="auc-label" for="mgmt-pl-skill">Active Skill</label>
+                  <input type="text" class="auc-input" id="mgmt-pl-skill" placeholder="e.g. Tatsuya / Alok">
+                </div>
+                <div>
+                  <label class="auc-label" for="mgmt-pl-loadout">Loadout Item</label>
+                  <input type="text" class="auc-input" id="mgmt-pl-loadout" placeholder="e.g. Armor Crate">
+                </div>
+              </div>
+              <div class="auc-form-row-3" style="margin-top:10px;">
+                <div>
+                  <label class="auc-label" for="mgmt-pl-base">Custom Base Price (Optional)</label>
+                  <input type="number" class="auc-input" id="mgmt-pl-base" placeholder="Default rulebook base">
+                </div>
+                <div>
+                  <label class="auc-label" for="mgmt-pl-prev-team">Previous Franchise (RTM)</label>
+                  <select class="auc-input" id="mgmt-pl-prev-team">
+                    <option value="">None (Fresh Entry)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="auc-label" for="mgmt-pl-prev-price">Prev Season Price</label>
+                  <input type="number" class="auc-input" id="mgmt-pl-prev-price" placeholder="0">
+                </div>
+              </div>
+              <div style="margin-top:12px; display:flex; justify-content:flex-end;">
+                <button type="button" class="auc-btn-gold" id="btn-mgmt-add-player">+ Add Player to Pool</button>
+              </div>
+            </div>
+
+            <div class="auc-form-card">
+              <h4>Bulk Import Players (CSV Lines)</h4>
+              <p class="auc-help-txt">One player per line: <code>Name, UID, Role, ActiveSkill, Loadout, CustomBasePrice, PrevTeam, PrevPrice</code></p>
+              <textarea class="auc-textarea" id="mgmt-pl-bulk" rows="6" placeholder="Shadow_IGL, 8821011, IGL, Alok, Bonfire, 2000, Team Dhurandhar, 8000&#10;Viper_Rush, 8821012, Rusher, Tatsuya, Pocket Market, , , 0"></textarea>
+              <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+                <button type="button" class="auc-btn-outline" id="btn-mgmt-import-bulk">Import Bulk Players</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: UNLOCKED RULES & PRICING SYSTEM -->
+        <div class="auc-mgmt-tab-panel" id="tab-mgmt-rules">
+          <div class="auc-form-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+              <div>
+                <h4>Pricing, Purse Cap &amp; Auction Rules (100% Editable)</h4>
+                <p class="auc-help-txt" style="margin-bottom:0;">Nothing is pre-locked. Customize every cap, base price, unsold discount, reserve, and increment slab manually or load CPL Rulebook defaults.</p>
+              </div>
+              <button type="button" class="auc-btn-gold" id="btn-mgmt-load-cpl">Load CPL Rulebook Preset</button>
+            </div>
+
+            <div class="auc-form-row-4">
+              <div>
+                <label class="auc-label" for="rule-title">Auction Title</label>
+                <input type="text" class="auc-input" id="rule-title">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-purse-cap">Total Purse Cap (PTS)</label>
+                <input type="number" class="auc-input" id="rule-purse-cap" min="100">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-squad-size">Squad Size (Players)</label>
+                <input type="number" class="auc-input" id="rule-squad-size" min="1" max="30">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-std-base">Standard Base Price (PTS)</label>
+                <input type="number" class="auc-input" id="rule-std-base" min="0">
+              </div>
+            </div>
+
+            <div class="auc-form-row-4" style="margin-top:10px;">
+              <div>
+                <label class="auc-label" for="rule-unsold-base">Unsold Pool Base Price (PTS)</label>
+                <input type="number" class="auc-input" id="rule-unsold-base" min="0">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-reserve-slot">Mandatory Reserve / Open Slot</label>
+                <input type="number" class="auc-input" id="rule-reserve-slot" min="0">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-max-retentions">Max Retentions / Team</label>
+                <input type="number" class="auc-input" id="rule-max-retentions" min="0">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-max-rtm">RTM Cards / Team</label>
+                <input type="number" class="auc-input" id="rule-max-rtm" min="0">
+              </div>
+            </div>
+
+            <div class="auc-form-row-3" style="margin-top:10px;">
+              <div>
+                <label class="auc-label" for="rule-lot-sec">Lot Countdown (Seconds)</label>
+                <input type="number" class="auc-input" id="rule-lot-sec" min="5" max="300">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-reset-sec">Bid Reset Floor (Seconds)</label>
+                <input type="number" class="auc-input" id="rule-reset-sec" min="3" max="120">
+              </div>
+              <div>
+                <label class="auc-label" for="rule-new-mgmt-pass">Change Management Password (Optional)</label>
+                <input type="password" class="auc-input" id="rule-new-mgmt-pass" placeholder="Leave blank to keep current">
+              </div>
+            </div>
+
+            <div style="margin-top:14px;">
+              <label class="auc-label" for="rule-slabs-text">Tiered Bid Slabs (One per line: <code>UpToPTS, IncrementPTS, Label</code>)</label>
+              <textarea class="auc-textarea" id="rule-slabs-text" rows="3" placeholder="10000, 500, Base & Opening Tier&#10;30000, 1000, Mid & Competitive Tier&#10;60000, 2500, High-Cap & Marquee Tier"></textarea>
+            </div>
+
+            <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <label class="auc-checkbox-label">
+                <input type="checkbox" id="rule-sync-teams" checked>
+                Adjust franchise purses &amp; RTM cards proportionally with new rules
+              </label>
+              <button type="button" class="auc-btn-gold" id="btn-mgmt-save-rules">Save Rules &amp; Pricing</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FRANCHISES ROSTER BOARD -->
+      <section class="auc-section">
+        <div class="auc-section-head">
+          <div>
+            <h2>Franchise Standings, Purses &amp; Squads</h2>
+            <p>Live remaining purse, mandatory reserve cap, RTM cards, and Part III Active Skill diversity across all franchises.</p>
+          </div>
+        </div>
+        <div class="auc-teams-grid" id="auc-teams-grid"></div>
+      </section>
+
+      <!-- POOL & LEDGER DIRECTORY -->
+      <section class="auc-section">
+        <div class="auc-section-head">
+          <div>
+            <h2>Auction Pool &amp; Transaction Ledger</h2>
+            <p>Upcoming players, sold acquisitions, and automatic Unsold Pool re-entry list.</p>
+          </div>
+          <div class="auc-pool-tabs" id="auc-pool-tabs">
+            <button type="button" class="auc-tab-btn active" data-pool-tab="QUEUE">Upcoming Queue (<span id="cnt-queue">0</span>)</button>
+            <button type="button" class="auc-tab-btn" data-pool-tab="UNSOLD">Unsold List (<span id="cnt-unsold">0</span>)</button>
+            <button type="button" class="auc-tab-btn" data-pool-tab="SOLD">Sold &amp; Retained (<span id="cnt-sold">0</span>)</button>
+          </div>
+        </div>
+        <div class="auc-table-wrap">
+          <table class="auc-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>PLAYER</th>
+                <th>ROLE / SKILL</th>
+                <th>BASE / PREV</th>
+                <th>STATUS / BUYER</th>
+                <th id="auc-pool-actions-th" style="text-align:right; display:none;">MANAGEMENT ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody id="auc-pool-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- MODAL: MANAGEMENT PASSWORD / CREATE AUCTION -->
+  <div class="auc-modal-overlay" id="modal-mgmt-auth">
+    <div class="auc-modal">
+      <div class="auc-modal-head">
+        <div>
+          <h3>Management Access</h3>
+          <p>Highest-level control over teams, passwords, rules, pricing &amp; live hammer</p>
+        </div>
+        <button type="button" class="auc-modal-close" id="btn-close-mgmt-modal">&times;</button>
+      </div>
+      <div class="auc-modal-body">
+        <div class="auc-modal-tabs" id="mgmt-modal-mode-tabs">
+          <button type="button" class="auc-tab-btn active" data-mgmt-mode="unlock">Unlock Current Auction</button>
+          <button type="button" class="auc-tab-btn" data-mgmt-mode="create">Create New Auction</button>
+        </div>
+
+        <div id="mgmt-mode-unlock">
+          <label class="auc-label" for="input-mgmt-password">Management Password *</label>
+          <input type="password" class="auc-input" id="input-mgmt-password" placeholder="Enter Management Password">
+        </div>
+
+        <div id="mgmt-mode-create" style="display:none;">
+          <div class="auc-form-group">
+            <label class="auc-label" for="input-create-title">Auction Title *</label>
+            <input type="text" class="auc-input" id="input-create-title" placeholder="e.g. CPL Season 4 Mega Auction">
+          </div>
+          <div class="auc-form-group" style="margin-top:10px;">
+            <label class="auc-label" for="input-create-pass" id="lbl-create-pass">Set Management Password * (Min 6 chars)</label>
+            <input type="password" class="auc-input" id="input-create-pass" placeholder="Protects management actions for this auction">
+          </div>
+          <label class="auc-checkbox-label" style="margin-top:10px;">
+            <input type="checkbox" id="input-create-cpl-preset">
+            Initialize with CPL Rulebook Preset (60,000 PTS, 4 slots, 2,000 base, RTM &amp; Slabs — fully editable anytime)
+          </label>
+        </div>
+
+        <div class="auc-modal-error" id="mgmt-auth-error"></div>
+      </div>
+      <div class="auc-modal-foot">
+        <button type="button" class="auc-btn-outline" id="btn-cancel-mgmt-modal">Cancel</button>
+        <button type="button" class="auc-btn-gold" id="btn-submit-mgmt-auth">Unlock Management</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: OWNER TEAM CLAIM (BY TEAM PASSWORD) -->
+  <div class="auc-modal-overlay" id="modal-owner-auth">
+    <div class="auc-modal">
+      <div class="auc-modal-head">
+        <div>
+          <h3>Claim Team as Owner</h3>
+          <p>Select your franchise and enter its Management-assigned Owner Password</p>
+        </div>
+        <button type="button" class="auc-modal-close" id="btn-close-owner-modal">&times;</button>
+      </div>
+      <div class="auc-modal-body">
+        <div class="auc-form-group">
+          <label class="auc-label" for="select-owner-team">Select Franchise *</label>
+          <select class="auc-input" id="select-owner-team"></select>
+        </div>
+        <div class="auc-form-group" style="margin-top:10px;">
+          <label class="auc-label" for="input-owner-password">Team Owner Password *</label>
+          <input type="password" class="auc-input" id="input-owner-password" placeholder="Enter Team Password">
+        </div>
+        <div class="auc-modal-error" id="owner-auth-error"></div>
+      </div>
+      <div class="auc-modal-foot">
+        <button type="button" class="auc-btn-outline" id="btn-cancel-owner-modal">Cancel</button>
+        <button type="button" class="auc-btn-emerald" id="btn-submit-owner-auth">Claim Team &amp; Enter Auction</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MANAGEMENT EDIT / RETAIN / ASSIGN PLAYER -->
+  <div class="auc-modal-overlay" id="modal-edit-player">
+    <div class="auc-modal">
+      <div class="auc-modal-head">
+        <div>
+          <h3>Edit Player / Retain / Manual Assign</h3>
+          <p>Full Management override over pricing, skills, retention, or manual squad assignment</p>
+        </div>
+        <button type="button" class="auc-modal-close" id="btn-close-edit-player">&times;</button>
+      </div>
+      <div class="auc-modal-body">
+        <input type="hidden" id="edit-pl-id" value="">
+        <div class="auc-form-row-2">
+          <div>
+            <label class="auc-label" for="edit-pl-name">Name</label>
+            <input type="text" class="auc-input" id="edit-pl-name">
+          </div>
+          <div>
+            <label class="auc-label" for="edit-pl-uid">UID</label>
+            <input type="text" class="auc-input" id="edit-pl-uid">
+          </div>
+        </div>
+        <div class="auc-form-row-3" style="margin-top:10px;">
+          <div>
+            <label class="auc-label" for="edit-pl-role">Role</label>
+            <select class="auc-input" id="edit-pl-role">
+              <option value="IGL">IGL</option>
+              <option value="Rusher">Rusher</option>
+              <option value="Sniper">Sniper</option>
+              <option value="Supporter">Supporter</option>
+              <option value="Flex">Flex</option>
+            </select>
+          </div>
+          <div>
+            <label class="auc-label" for="edit-pl-skill">Active Skill</label>
+            <input type="text" class="auc-input" id="edit-pl-skill">
+          </div>
+          <div>
+            <label class="auc-label" for="edit-pl-loadout">Loadout</label>
+            <input type="text" class="auc-input" id="edit-pl-loadout">
+          </div>
+        </div>
+        <div class="auc-form-row-3" style="margin-top:10px;">
+          <div>
+            <label class="auc-label" for="edit-pl-base">Custom Base Price</label>
+            <input type="number" class="auc-input" id="edit-pl-base" placeholder="Default">
+          </div>
+          <div>
+            <label class="auc-label" for="edit-pl-prev-team">Prev Team (RTM)</label>
+            <select class="auc-input" id="edit-pl-prev-team"></select>
+          </div>
+          <div>
+            <label class="auc-label" for="edit-pl-prev-price">Prev Price</label>
+            <input type="number" class="auc-input" id="edit-pl-prev-price">
+          </div>
+        </div>
+
+        <hr class="auc-divider">
+        <div class="auc-form-row-2">
+          <div>
+            <label class="auc-label" for="edit-pl-action-mode">Roster / Pool Override</label>
+            <select class="auc-input" id="edit-pl-action-mode">
+              <option value="KEEP">Keep Current Status</option>
+              <option value="POOL">Release to Main Pool</option>
+              <option value="UNSOLD">Move to Unsold List</option>
+              <option value="RETAIN">Mark RETAINED for Team</option>
+              <option value="MANUAL_SOLD">Manually Assign SOLD to Team</option>
+            </select>
+          </div>
+          <div>
+            <label class="auc-label" for="edit-pl-target-team">Target Team (If Retain / Manual Sold)</label>
+            <select class="auc-input" id="edit-pl-target-team"></select>
+          </div>
+        </div>
+        <div class="auc-form-group" style="margin-top:10px;">
+          <label class="auc-label" for="edit-pl-override-price">Retention / Sold Price (PTS)</label>
+          <input type="number" class="auc-input" id="edit-pl-override-price" placeholder="e.g. 6000">
+        </div>
+        <div class="auc-modal-error" id="edit-player-error"></div>
+      </div>
+      <div class="auc-modal-foot">
+        <button type="button" class="auc-btn-outline" id="btn-cancel-edit-player">Cancel</button>
+        <button type="button" class="auc-btn-gold" id="btn-save-edit-player">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="auc-toast-container" id="auc-toast-container"></div>
+  <script src="auction.js"></script>
+</body>
+
+</html>
