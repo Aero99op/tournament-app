@@ -45,18 +45,41 @@ const PEER_ID_RE = /^vp_[a-f0-9]{10,24}$/;
 const VOICE_PEER_TTL_MS = 25000;
 const VOICE_MAX_PEERS = 12;
 
-function resolveVoiceIdentity(ctx, auction, requestedName) {
+function resolveParticipantIdentity(ctx, auction, requestedName) {
   const role = ctx.role === 'management' ? 'management' : ctx.role === 'owner' ? 'owner' : 'audience';
   const team =
     role === 'owner' && ctx.claimedTeamId
       ? (auction.teams || []).find((t) => t.id === ctx.claimedTeamId) || null
       : null;
   const teamName = role === 'management' ? 'Management' : team ? team.name : '';
+  const teamTag = role === 'management' ? 'MGMT' : team ? (team.tag || team.name.slice(0, 4).toUpperCase()) : '';
+  const teamColor = role === 'management' ? '#f59e0b' : team ? (team.color || '#22d3ee') : '#22d3ee';
   const cleaned = sanitizeText(requestedName, 28);
   const displayName =
     cleaned ||
     (role === 'management' ? 'Management' : team ? `${team.name} Owner` : 'Visitor');
-  return { role, teamName, displayName };
+  return { role, teamName, teamTag, teamColor, displayName };
+}
+
+function resolveVoiceIdentity(ctx, auction, requestedName) {
+  const id = resolveParticipantIdentity(ctx, auction, requestedName);
+  return { role: id.role, teamName: id.teamName, displayName: id.displayName };
+}
+
+const chatRateMap = new Map();
+
+function checkChatRateLimit(ipHash) {
+  const now = Date.now();
+  const windowMs = 30 * 1000;
+  const maxMsgs = 12;
+  let rec = chatRateMap.get(ipHash);
+  if (!rec || now - rec.start > windowMs) {
+    rec = { start: now, count: 0 };
+    chatRateMap.set(ipHash, rec);
+  }
+  if (rec.count >= maxMsgs) return false;
+  rec.count += 1;
+  return true;
 }
 
 async function checkVoiceTableError(resObj, res) {
@@ -715,6 +738,35 @@ export default async function handler(req, res) {
       auction.live_state = live;
       auction = await persistAuction(auction, supabaseKey);
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 7b2. Live Broadcast Text Chat (Visitors, Owners & Management — stored in live_state JSONB)
+    if (action === 'send-chat') {
+      const ipHash = hashIdentifier(getClientIp(req));
+      if (!checkChatRateLimit(ipHash)) {
+        return res.status(429).json({ error: 'You are sending messages too fast. Please wait a few seconds.' });
+      }
+      const text = sanitizeText(body.message ?? body.text ?? '', 220);
+      if (!text) {
+        return res.status(400).json({ error: 'Message cannot be empty.' });
+      }
+      const identity = resolveParticipantIdentity(ctx, auction, body.displayName);
+      const live = auction.live_state || createDefaultLiveState();
+      const prevMsgs = Array.isArray(live.chatMessages) ? live.chatMessages : [];
+      const msg = {
+        id: 'msg_' + crypto.randomBytes(5).toString('hex'),
+        displayName: identity.displayName,
+        role: identity.role,
+        teamName: identity.teamName,
+        teamTag: identity.teamTag,
+        teamColor: identity.teamColor,
+        text,
+        at: new Date().toISOString()
+      };
+      live.chatMessages = [...prevMsgs, msg].slice(-80);
+      auction.live_state = live;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, message: msg, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
     // 7c. Join Live Voice Chat Room (Visitors, Owners & Management)
@@ -1581,6 +1633,28 @@ export default async function handler(req, res) {
         ).catch(() => {})
       ]);
       return res.status(200).json({ success: true });
+    }
+
+    // 14b. Management Chat Moderation (Delete Single Message / Clear Chat)
+    if (action === 'delete-chat') {
+      const msgId = sanitizeText(body.messageId || body.id || '', 64);
+      if (!msgId) {
+        return res.status(400).json({ error: 'Message ID is required.' });
+      }
+      const live = auction.live_state || createDefaultLiveState();
+      const prevMsgs = Array.isArray(live.chatMessages) ? live.chatMessages : [];
+      live.chatMessages = prevMsgs.filter((m) => m && m.id !== msgId);
+      auction.live_state = live;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    if (action === 'clear-chat') {
+      const live = auction.live_state || createDefaultLiveState();
+      live.chatMessages = [];
+      auction.live_state = live;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
     // 15. Delete Entire Auction

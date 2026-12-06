@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Live spectator broadcast for Vortex Mega Auction — real-time bidding table, team purses, rosters, upcoming deck, and voice room.">
+  <meta name="description" content="Live spectator broadcast for Vortex Mega Auction — real-time bidding table, team purses, rosters, upcoming deck, and live auction chat.">
   <title>Vortex Mega Auction — Live Audience Broadcast</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -39,24 +39,12 @@
     </div>
 
     <div class="auc-header-right">
-      <button type="button" class="auc-btn-ghost" id="btn-header-voice-jump" title="Open Live Voice Chat">Voice (<span id="hdr-voice-count">0</span>)</button>
+      <button type="button" class="auc-btn-ghost" id="btn-header-chat-jump" title="Open Live Auction Chat">Chat (<span id="hdr-chat-count">0</span>)</button>
       <button type="button" class="auc-btn-ghost" id="btn-toggle-sound" aria-pressed="true" title="Toggle Broadcast Sound Effects">Sound: ON</button>
       <button type="button" class="auc-btn-ghost auc-focus-toggle" id="btn-audience-theater" aria-pressed="false" title="Toggle Wide Broadcast Focus View">Focus</button>
       <div class="auc-role-badge audience" id="auc-role-badge">AUDIENCE</div>
     </div>
   </header>
-
-  <div class="auc-voice-mini-bar" id="auc-voice-mini-bar" style="display:none;">
-    <div class="auc-voice-mini-left">
-      <span class="auc-voice-pulse-dot"></span>
-      <strong>VOICE LIVE</strong>
-      <span id="auc-voice-mini-count">1 in room</span>
-    </div>
-    <div class="auc-voice-mini-actions">
-      <button type="button" class="auc-btn-outline" id="btn-mini-voice-mute">Mute Mic</button>
-      <button type="button" class="auc-btn-danger-sm" id="btn-mini-voice-leave">Leave</button>
-    </div>
-  </div>
 
   <main class="auc-main">
     <!-- EMPTY STATE (WHEN NO AUCTION EXISTS YET) -->
@@ -83,7 +71,7 @@
           <button type="button" class="auc-aud-nav-btn active" data-aud-jump="aud-sec-stage">Live Floor</button>
           <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-teams">Franchises</button>
           <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-pool">Player Pool</button>
-          <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-voice">Voice &amp; Rules</button>
+          <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-chat">Chat &amp; Rules</button>
         </div>
       </nav>
 
@@ -258,8 +246,8 @@
           </div>
         </div>
 
-        <!-- LIVE BID FEED & RULES -->
-        <aside class="auc-side-column" id="aud-sec-voice">
+        <!-- LIVE BID FEED, LIVE CHAT & RULES -->
+        <aside class="auc-side-column" id="aud-sec-chat">
           <div class="auc-panel">
             <div class="auc-panel-head">
               <h3>Live Bid Feed</h3>
@@ -270,25 +258,26 @@
             </div>
           </div>
 
-          <div class="auc-panel auc-voice-panel" id="auc-voice-panel">
+          <div class="auc-panel auc-chat-panel" id="auc-chat-panel">
             <div class="auc-panel-head">
-              <h3>Live Voice Room</h3>
-              <span class="auc-pill-muted" id="auc-voice-count-pill">0 Online</span>
+              <h3>Live Auction Chat</h3>
+              <div class="auc-chat-head-right">
+                <span class="auc-pill-muted" id="auc-chat-count-pill">0 Messages</span>
+              </div>
             </div>
-            <div class="auc-voice-join-row" id="auc-voice-join-box">
-              <input type="text" class="auc-input" id="input-voice-name" maxlength="28" placeholder="Your display name...">
-              <button type="button" class="auc-btn-emerald" id="btn-voice-join">Join Voice</button>
+            <div class="auc-chat-messages" id="auc-chat-messages" aria-live="polite">
+              <div class="auc-muted-empty">No messages yet. Say hi or cheer for your franchise!</div>
             </div>
-            <div class="auc-voice-active-controls" id="auc-voice-active-controls" style="display:none;">
-              <button type="button" class="auc-btn-outline" id="btn-voice-mute">Mute Mic</button>
-              <button type="button" class="auc-btn-outline" id="btn-voice-deafen">Deafen: OFF</button>
-              <button type="button" class="auc-btn-danger-sm" id="btn-voice-leave">Leave</button>
+            <div class="auc-chat-composer">
+              <div class="auc-chat-name-row">
+                <input type="text" class="auc-input auc-chat-name-input" id="input-chat-name" maxlength="28" placeholder="Your display name...">
+                <span class="auc-chat-role-hint" id="auc-chat-role-hint">Visitor</span>
+              </div>
+              <div class="auc-chat-send-row">
+                <input type="text" class="auc-input auc-chat-msg-input" id="input-chat-msg" maxlength="220" placeholder="Send a live message..." autocomplete="off">
+                <button type="button" class="auc-btn-emerald" id="btn-chat-send">Send</button>
+              </div>
             </div>
-            <div class="auc-voice-status-note" id="auc-voice-status-note">Open voice channel — Visitors, Owners &amp; Management can talk live.</div>
-            <div class="auc-voice-peers-list" id="auc-voice-peers-list">
-              <div class="auc-muted-empty">No one in voice yet. Click Join Voice to start talking.</div>
-            </div>
-            <div id="auc-voice-audio-sink" style="display:none;"></div>
           </div>
 
           <details class="auc-panel auc-rules-details" id="auc-aud-rules-details">

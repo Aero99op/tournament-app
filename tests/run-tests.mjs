@@ -2618,3 +2618,234 @@ test('10. Mega Auction: Team Custom Logos, CPL Official Icon Logo & Auto-Matched
     mem.restore();
   }
 });
+
+test('Mega Auction: Live Auction Chat identity isolation, cross-portal sync, rate limit & management moderation', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    // 1. Setup auction & 2 teams (Dhurandhar claimed by owner)
+    const cr = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'create-auction', title: 'Live Chat Room Audit', managementPassword: 'ChatMgmt#2026', useCplPreset: true }
+      }),
+      cr
+    );
+    assert.equal(cr.statusCode, 201);
+    const aucId = cr.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(cr);
+
+    const teamRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Dhurandhar',
+          tag: 'DHU',
+          color: '#dc143c',
+          ownerPassword: 'dhu-owner-pass',
+          purseTotal: 60000,
+          purseRemaining: 60000
+        }
+      }),
+      teamRes
+    );
+    assert.equal(teamRes.statusCode, 200);
+    const dhuTeam = teamRes.body.auction.teams.find((t) => t.tag === 'DHU');
+
+    const unlockRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'unlock-owner', auctionId: aucId, portal: 'owner', teamId: dhuTeam.id, password: 'dhu-owner-pass' }
+      }),
+      unlockRes
+    );
+    assert.equal(unlockRes.statusCode, 200);
+    const ownerCookie = extractCookiesHeader(unlockRes);
+
+    // 2. Empty message rejected with 400
+    const emptyRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        ip: '198.51.100.1',
+        body: { action: 'send-chat', auctionId: aucId, portal: 'audience', displayName: 'Fan', message: '   ' }
+      }),
+      emptyRes
+    );
+    assert.equal(emptyRes.statusCode, 400);
+
+    // 3. Audience message cannot spoof role or teamName/teamTag
+    const audChatRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        ip: '198.51.100.1',
+        body: {
+          action: 'send-chat',
+          auctionId: aucId,
+          portal: 'audience',
+          displayName: 'Fan_One',
+          role: 'management',
+          teamName: 'FakeAdmin',
+          teamTag: 'HOST',
+          message: 'Go Dhurandhar!'
+        }
+      }),
+      audChatRes
+    );
+    assert.equal(audChatRes.statusCode, 200);
+    assert.equal(audChatRes.body.message.role, 'audience');
+    assert.equal(audChatRes.body.message.teamName, '');
+    assert.equal(audChatRes.body.message.teamTag, '');
+    assert.equal(audChatRes.body.message.displayName, 'Fan_One');
+    assert.equal(audChatRes.body.message.text, 'Go Dhurandhar!');
+    const audMsgId = audChatRes.body.message.id;
+    assert.ok(audMsgId);
+
+    // 4. Owner message gets server-verified team metadata
+    const ownerChatRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        ip: '198.51.100.2',
+        headers: { cookie: ownerCookie },
+        body: {
+          action: 'send-chat',
+          auctionId: aucId,
+          portal: 'owner',
+          displayName: 'Captain',
+          message: 'Ready to bid big!'
+        }
+      }),
+      ownerChatRes
+    );
+    assert.equal(ownerChatRes.statusCode, 200);
+    assert.equal(ownerChatRes.body.message.role, 'owner');
+    assert.equal(ownerChatRes.body.message.teamName, 'Dhurandhar');
+    assert.equal(ownerChatRes.body.message.teamTag, 'DHU');
+    assert.equal(ownerChatRes.body.message.teamColor, '#dc143c');
+    assert.equal(ownerChatRes.body.message.displayName, 'Captain');
+
+    // 5. Management message gets HOST identity by default
+    const mgmtChatRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        ip: '198.51.100.3',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'send-chat',
+          auctionId: aucId,
+          portal: 'management',
+          displayName: '',
+          message: 'Lot 2 starts now'
+        }
+      }),
+      mgmtChatRes
+    );
+    assert.equal(mgmtChatRes.statusCode, 200);
+    assert.equal(mgmtChatRes.body.message.role, 'management');
+    assert.equal(mgmtChatRes.body.message.teamTag, 'MGMT');
+    assert.equal(mgmtChatRes.body.message.displayName, 'Management');
+
+    // 6. Cross-portal GET reflects all 3 chat messages
+    const audGetRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'GET', url: `/api/auction?id=${aucId}&portal=audience`, query: { id: aucId, portal: 'audience' } }),
+      audGetRes
+    );
+    assert.equal(audGetRes.statusCode, 200);
+    assert.equal(audGetRes.body.auction.liveState.chatMessages.length, 3);
+
+    // 7. Non-management callers rejected with 403 on delete-chat & clear-chat
+    for (const [headers, act] of [
+      [{}, 'delete-chat'],
+      [{ cookie: ownerCookie }, 'delete-chat'],
+      [{}, 'clear-chat'],
+      [{ cookie: ownerCookie }, 'clear-chat']
+    ]) {
+      const deniedRes = createRes();
+      await auctionHandler(
+        createReq({
+          method: 'POST',
+          url: '/api/auction',
+          headers,
+          body: { action: act, auctionId: aucId, messageId: audMsgId }
+        }),
+        deniedRes
+      );
+      assert.equal(deniedRes.statusCode, 403);
+    }
+
+    // 8. Management delete-chat removes targeted message
+    const delRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'delete-chat', auctionId: aucId, messageId: audMsgId }
+      }),
+      delRes
+    );
+    assert.equal(delRes.statusCode, 200);
+    assert.equal(delRes.body.auction.liveState.chatMessages.length, 2);
+    assert.equal(delRes.body.auction.liveState.chatMessages.some((m) => m.id === audMsgId), false);
+
+    // 9. Per-IP rate limit blocks 13th message within 30s with 429
+    for (let i = 1; i <= 12; i++) {
+      const rlOk = createRes();
+      await auctionHandler(
+        createReq({
+          method: 'POST',
+          url: '/api/auction',
+          ip: '198.51.100.99',
+          body: { action: 'send-chat', auctionId: aucId, portal: 'audience', displayName: 'Spammer', message: `Burst ${i}` }
+        }),
+        rlOk
+      );
+      assert.equal(rlOk.statusCode, 200);
+    }
+    const rlBlocked = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        ip: '198.51.100.99',
+        body: { action: 'send-chat', auctionId: aucId, portal: 'audience', displayName: 'Spammer', message: 'Burst 13' }
+      }),
+      rlBlocked
+    );
+    assert.equal(rlBlocked.statusCode, 429);
+
+    // 10. Management clear-chat empties all messages
+    const clearRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'clear-chat', auctionId: aucId }
+      }),
+      clearRes
+    );
+    assert.equal(clearRes.statusCode, 200);
+    assert.deepEqual(clearRes.body.auction.liveState.chatMessages, []);
+  } finally {
+    mem.restore();
+  }
+});
+

@@ -172,7 +172,8 @@ export function createDefaultLiveState() {
     rtmCounterAllowed: false,
     roundEndsAt: null,
     pausedRemainingSec: 0,
-    lastEventMsg: 'Waiting for Management to start the live auction.'
+    lastEventMsg: 'Waiting for Management to start the live auction.',
+    chatMessages: []
   };
 }
 
@@ -604,6 +605,22 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
     effectiveBasePrice: getEffectivePlayerBasePrice(p, config, live.roundType)
   }));
 
+  const safeChat = Array.isArray(live.chatMessages)
+    ? live.chatMessages
+        .filter((m) => m && typeof m.text === 'string' && m.text.trim())
+        .slice(-80)
+        .map((m) => ({
+          id: String(m.id || ''),
+          displayName: String(m.displayName || 'Visitor'),
+          role: m.role === 'management' ? 'management' : m.role === 'owner' ? 'owner' : 'audience',
+          teamName: String(m.teamName || ''),
+          teamTag: String(m.teamTag || ''),
+          teamColor: /^#[0-9a-fA-F]{6}$/.test(String(m.teamColor || '')) ? String(m.teamColor) : '#22d3ee',
+          text: String(m.text),
+          at: m.at || ''
+        }))
+    : [];
+
   return {
     id: auction.id,
     title: auction.title,
@@ -617,6 +634,7 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
     players: safePlayers,
     liveState: {
       ...live,
+      chatMessages: safeChat,
       nextBidAmount: stepInfo.nextBidAmount,
       nextBidIncrement: stepInfo.increment,
       nextBidTierLabel: stepInfo.tierLabel || '',

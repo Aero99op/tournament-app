@@ -2748,160 +2748,178 @@ div.auc-pool-search input {
   min-width: 0;
 }
 
-/* ==================== LIVE VOICE CHAT ROOM ==================== */
-.auc-voice-panel {
+/* ==================== LIVE AUCTION CHAT ==================== */
+.auc-chat-panel {
   border-color: rgba(16, 185, 129, 0.24);
   background: linear-gradient(180deg, rgba(16, 185, 129, 0.06), var(--bg-surface) 38%);
 }
 
-.auc-voice-mini-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 24px;
-  background: linear-gradient(90deg, rgba(16, 185, 129, 0.16), rgba(13, 19, 32, 0.96));
-  border-bottom: 1px solid rgba(16, 185, 129, 0.42);
-  font-size: 12px;
-}
-
-.auc-voice-mini-left,
-.auc-voice-mini-actions {
+.auc-chat-head-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
 }
 
-.auc-voice-pulse-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--emerald);
-  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
-  animation: aucVoicePulse 1.6s infinite;
-  flex-shrink: 0;
+.auc-chat-clear-btn {
+  padding: 3px 8px;
+  font-size: 10.5px;
 }
 
-@keyframes aucVoicePulse {
-  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-  70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
-}
-
-.auc-voice-join-row {
+.auc-chat-messages {
+  height: 220px;
+  overflow-y: auto;
   display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.auc-voice-join-row .auc-input {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.auc-voice-join-row button {
-  flex-shrink: 0;
-}
-
-.auc-voice-active-controls {
-  display: flex;
+  flex-direction: column;
   gap: 7px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-
-#btn-voice-mute.active,
-#btn-voice-deafen.active,
-#btn-mini-voice-mute.muted {
-  border-color: rgba(245, 158, 11, 0.55);
-  background: rgba(245, 158, 11, 0.14);
-  color: var(--gold-bright);
-}
-
-.auc-voice-status-note {
-  font-size: 11px;
-  color: var(--text-secondary);
+  padding-right: 4px;
   margin-bottom: 10px;
 }
 
-.auc-voice-peers-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 190px;
-  overflow-y: auto;
-}
-
-.auc-voice-peer-chip {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 8px;
+.auc-chat-msg {
+  padding: 8px 10px;
+  border-radius: 9px;
   background: var(--bg-card-inset);
   border: 1px solid var(--border-subtle);
-  font-size: 12px;
-  transition: border-color 0.18s ease, background 0.18s ease;
+  border-left: 3px solid var(--cyan);
 }
 
-.auc-voice-peer-chip.speaking {
-  border-color: rgba(16, 185, 129, 0.75);
-  background: rgba(16, 185, 129, 0.1);
+.auc-chat-msg.is-mgmt {
+  border-left-color: var(--gold);
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.09), var(--bg-card-inset) 55%);
 }
 
-.auc-voice-peer-info {
+.auc-chat-msg.is-audience {
+  border-left-color: var(--cyan);
+}
+
+.auc-chat-msg-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.auc-chat-author-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
-.auc-voice-peer-name {
-  font-weight: 600;
+.auc-chat-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: rgba(34, 211, 238, 0.14);
+  color: var(--cyan-bright);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+}
+
+.auc-chat-badge.mgmt {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--gold-bright);
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
+.auc-chat-author {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* ANIMATED 3-BAR SPEAKING EQUALIZER */
-.auc-voice-eq {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 12px;
-  padding: 0 2px;
+.auc-chat-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
 }
 
-.auc-voice-eq span {
-  display: block;
-  width: 2.5px;
-  height: 4px;
+.auc-chat-time {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.auc-chat-del-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(244, 63, 94, 0.3);
+  color: var(--rose-bright);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auc-chat-del-btn:hover {
+  background: rgba(244, 63, 94, 0.24);
+}
+
+.auc-chat-body {
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.auc-chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.auc-chat-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.auc-chat-name-input {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 9px;
+  font-size: 11.5px;
+}
+
+.auc-chat-role-hint {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: var(--emerald-bright);
-  animation: aucVoiceEq 0.7s ease-in-out infinite alternate;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
-.auc-voice-eq span:nth-child(2) {
-  height: 10px;
-  animation-delay: 0.18s;
+.auc-chat-send-row {
+  display: flex;
+  gap: 8px;
 }
 
-.auc-voice-eq span:nth-child(3) {
-  height: 7px;
-  animation-delay: 0.34s;
+.auc-chat-msg-input {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
-@keyframes aucVoiceEq {
-  0% {
-    height: 3px;
-    opacity: 0.7;
-  }
-  100% {
-    height: 12px;
-    opacity: 1;
-  }
+.auc-chat-send-row button {
+  flex-shrink: 0;
+  padding: 8px 15px;
 }
 
 /* SEMANTIC TOASTS */
@@ -2967,11 +2985,6 @@ div.auc-pool-search input {
 }
 
 /* ==================== CPL BRANDED STUDIO ARENA THEME ==================== */
-.auc-voice-mini-bar {
-  position: relative;
-  z-index: 10;
-}
-
 body.has-cpl-branding .auc-arena-bg-beams {
   background:
     radial-gradient(ellipse 88% 48% at 50% -4%, rgba(var(--brand-primary-rgb), 0.38), transparent 64%),
@@ -3124,7 +3137,7 @@ body.has-cpl-branding .auc-pedestal-emblem {
 body[data-portal="audience"] #aud-sec-stage,
 body[data-portal="audience"] #aud-sec-teams,
 body[data-portal="audience"] #aud-sec-pool,
-body[data-portal="audience"] #aud-sec-voice {
+body[data-portal="audience"] #aud-sec-chat {
   scroll-margin-top: 74px;
 }
 
@@ -3575,10 +3588,6 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
     padding: 6px 10px;
     gap: 5px 8px;
   }
-  .auc-voice-mini-bar {
-    padding: 6px 10px;
-    flex-wrap: wrap;
-  }
   .auc-header-left {
     flex: 1 1 0;
     min-width: 0;
@@ -3882,9 +3891,9 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
   .auc-rtm-controls button,
   .auc-rtm-quick-chip,
   #input-rtm-counter-amt,
-  .auc-voice-join-row button,
-  .auc-voice-join-row .auc-input,
-  .auc-voice-active-controls button,
+  #input-chat-name,
+  #input-chat-msg,
+  #btn-chat-send,
   .auc-hammer-grid button {
     min-height: 44px;
   }
@@ -4261,14 +4270,5 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-  .auc-voice-eq span:nth-child(1) {
-    height: 5px;
-  }
-  .auc-voice-eq span:nth-child(2) {
-    height: 11px;
-  }
-  .auc-voice-eq span:nth-child(3) {
-    height: 7px;
   }
 }

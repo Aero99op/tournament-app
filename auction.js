@@ -3,7 +3,7 @@
 
 (() => {
   const PORTAL_MODE = (document.body?.getAttribute('data-portal') || 'audience').toLowerCase();
-  const VOICE_NAME_STORAGE_KEY = 'vortex_voice_name';
+  const CHAT_NAME_STORAGE_KEY = 'vortex_chat_name';
   let currentAuction = null;
   let globalViewerRole = 'audience';
   let auctionSummaries = [];
@@ -55,30 +55,9 @@
   let brandingFormPopulatedSig = '';
   let appliedBrandingSig = '';
 
-  // Live Voice Room (WebRTC Mesh) State
-  let voiceJoined = false;
-  let voiceConnecting = false;
-  let voiceMuted = false;
-  let voiceDeafened = false;
-  let voicePeerId = '';
-  let voiceSelfName = '';
-  let voiceRoomAuctionId = '';
-  let voiceErrorNote = '';
-  let voiceLocalStream = null;
-  let voicePeersMap = new Map(); // remotePeerId -> { pc, audioEl, analyser, analyserData, speaking, remoteStream }
-  let voiceRemoteList = [];
-  let voicePollTimer = null;
-  let voiceIdlePollTimer = null;
-  let voiceAnalyserTimer = null;
-  let voiceLocalAudioCtx = null;
-  let voiceLocalAnalyser = null;
-  let voiceLocalAnalyserData = null;
-  let voiceLocalSpeaking = false;
-
-  const VOICE_ICE_SERVERS = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' }
-  ];
+  // Live Auction Chat State
+  let chatSending = false;
+  let lastRenderedChatSig = '';
 
   function escapeHtml(val) {
     return String(val ?? '')
@@ -108,21 +87,21 @@
     if (el) el.style.display = displayVal;
   }
 
-  function loadSavedVoiceName() {
+  function loadSavedChatName() {
     try {
-      return String(window.localStorage?.getItem(VOICE_NAME_STORAGE_KEY) || '').trim().slice(0, 28);
+      return String(window.localStorage?.getItem(CHAT_NAME_STORAGE_KEY) || '').trim().slice(0, 28);
     } catch (e) {
       return '';
     }
   }
 
-  function saveVoiceName(name) {
+  function saveChatName(name) {
     try {
       const trimmed = String(name || '').trim().slice(0, 28);
       if (trimmed) {
-        window.localStorage?.setItem(VOICE_NAME_STORAGE_KEY, trimmed);
+        window.localStorage?.setItem(CHAT_NAME_STORAGE_KEY, trimmed);
       } else {
-        window.localStorage?.removeItem(VOICE_NAME_STORAGE_KEY);
+        window.localStorage?.removeItem(CHAT_NAME_STORAGE_KEY);
       }
     } catch (e) {}
   }
@@ -764,610 +743,160 @@
     });
   }
 
-  function generatePeerId() {
-    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(8);
-      window.crypto.getRandomValues(bytes);
-      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      return `vp_${hex}`;
-    }
-    let hex = '';
-    for (let i = 0; i < 16; i += 1) {
-      hex += Math.floor(Math.random() * 16).toString(16);
-    }
-    return `vp_${hex}`;
-  }
-
-  function waitForIceGatheringComplete(pc, timeoutMs = 1800) {
-    if (!pc || pc.iceGatheringState === 'complete') return Promise.resolve();
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        pc.removeEventListener('icegatheringstatechange', onState);
-        pc.removeEventListener('icecandidate', onCand);
-        resolve();
-      };
-      const onState = () => {
-        if (pc.iceGatheringState === 'complete') finish();
-      };
-      const onCand = (ev) => {
-        if (!ev.candidate) finish();
-      };
-      const timer = setTimeout(finish, timeoutMs);
-      pc.addEventListener('icegatheringstatechange', onState);
-      pc.addEventListener('icecandidate', onCand);
-    });
-  }
-
-  function applyVoiceTrackStates() {
-    if (voiceLocalStream) {
-      for (const tr of voiceLocalStream.getAudioTracks()) {
-        tr.enabled = !voiceMuted && !voiceDeafened;
-      }
-    }
-    for (const entry of voicePeersMap.values()) {
-      if (entry.audioEl) {
-        entry.audioEl.muted = Boolean(voiceDeafened);
-      }
-    }
-  }
-
-  function closeRemotePeerConnection(remotePeerId) {
-    const existing = voicePeersMap.get(remotePeerId);
-    if (!existing) return;
+  function formatChatTime(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
     try {
-      existing.pc?.close();
-    } catch (e) {}
-    try {
-      existing.audioEl?.remove();
-    } catch (e) {}
-    voicePeersMap.delete(remotePeerId);
-  }
-
-  function createVoicePeerConnection(remotePeerId) {
-    closeRemotePeerConnection(remotePeerId);
-    const pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
-    const entry = {
-      pc,
-      audioEl: null,
-      analyser: null,
-      analyserData: null,
-      speaking: false,
-      remoteStream: null
-    };
-    voicePeersMap.set(remotePeerId, entry);
-
-    if (voiceLocalStream) {
-      for (const track of voiceLocalStream.getTracks()) {
-        pc.addTrack(track, voiceLocalStream);
-      }
-    }
-
-    pc.ontrack = (ev) => {
-      const stream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
-      entry.remoteStream = stream;
-      const sink = document.getElementById('auc-voice-audio-sink');
-      if (sink) {
-        let audioEl = entry.audioEl;
-        if (!audioEl) {
-          audioEl = document.createElement('audio');
-          audioEl.autoplay = true;
-          audioEl.playsInline = true;
-          audioEl.setAttribute('data-voice-audio-peer', remotePeerId);
-          sink.appendChild(audioEl);
-          entry.audioEl = audioEl;
-        }
-        audioEl.srcObject = stream;
-        audioEl.muted = Boolean(voiceDeafened);
-        audioEl.play().catch(() => {});
-      }
-      if (voiceLocalAudioCtx) {
-        try {
-          const src = voiceLocalAudioCtx.createMediaStreamSource(stream);
-          const analyser = voiceLocalAudioCtx.createAnalyser();
-          analyser.fftSize = 256;
-          src.connect(analyser);
-          entry.analyser = analyser;
-          entry.analyserData = new Uint8Array(analyser.frequencyBinCount);
-        } catch (e) {}
-      }
-    };
-
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        closeRemotePeerConnection(remotePeerId);
-      }
-    };
-
-    return entry;
-  }
-
-  function stopVoiceAnalyserLoop() {
-    if (voiceAnalyserTimer) {
-      clearInterval(voiceAnalyserTimer);
-      voiceAnalyserTimer = null;
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (e) {
+      return '';
     }
   }
 
-  function startVoiceAnalyserLoop() {
-    stopVoiceAnalyserLoop();
-    voiceAnalyserTimer = setInterval(() => {
-      if (!voiceJoined) return;
-      const sampleSpeaking = (analyser, buf) => {
-        if (!analyser || !buf) return false;
-        analyser.getByteTimeDomainData(buf);
-        let peak = 0;
-        for (let i = 0; i < buf.length; i += 2) {
-          const diff = Math.abs(buf[i] - 128);
-          if (diff > peak) peak = diff;
-        }
-        return peak >= 10;
-      };
+  function renderLiveChatUI(forceScroll = false) {
+    const msgs = Array.isArray(currentAuction?.liveState?.chatMessages)
+      ? currentAuction.liveState.chatMessages
+      : [];
+    const canModerate = PORTAL_MODE === 'management' && isMgmtUnlocked();
 
-      const nextLocalSpeak = !voiceMuted && !voiceDeafened && sampleSpeaking(voiceLocalAnalyser, voiceLocalAnalyserData);
-      if (nextLocalSpeak !== voiceLocalSpeaking) {
-        voiceLocalSpeaking = nextLocalSpeak;
-      }
+    const hdrCount = document.getElementById('hdr-chat-count');
+    if (hdrCount) hdrCount.textContent = String(msgs.length);
 
-      const speakingMap = new Map();
-      if (voicePeerId) speakingMap.set(voicePeerId, voiceLocalSpeaking);
-      for (const [pid, entry] of voicePeersMap.entries()) {
-        entry.speaking = !voiceDeafened && sampleSpeaking(entry.analyser, entry.analyserData);
-        speakingMap.set(pid, entry.speaking);
-      }
-
-      const listEl = document.getElementById('auc-voice-peers-list');
-      if (listEl) {
-        listEl.querySelectorAll('[data-voice-peer]').forEach((row) => {
-          const pid = row.getAttribute('data-voice-peer') || '';
-          const speaking = Boolean(speakingMap.get(pid));
-          row.classList.toggle('speaking', speaking);
-          const infoEl = row.querySelector('.auc-voice-peer-info');
-          if (infoEl) {
-            const eqEl = infoEl.querySelector('.auc-voice-eq');
-            if (speaking && !eqEl) {
-              const eq = document.createElement('span');
-              eq.className = 'auc-voice-eq';
-              eq.setAttribute('aria-hidden', 'true');
-              eq.innerHTML = '<span></span><span></span><span></span>';
-              infoEl.appendChild(eq);
-            } else if (!speaking && eqEl) {
-              eqEl.remove();
-            }
-          }
-        });
-      }
-    }, 180);
-  }
-
-  function cleanupVoiceLocalResources() {
-    if (voicePollTimer) {
-      clearInterval(voicePollTimer);
-      voicePollTimer = null;
-    }
-    stopVoiceAnalyserLoop();
-    for (const pid of Array.from(voicePeersMap.keys())) {
-      closeRemotePeerConnection(pid);
-    }
-    voicePeersMap.clear();
-    const sink = document.getElementById('auc-voice-audio-sink');
-    if (sink) sink.innerHTML = '';
-
-    if (voiceLocalStream) {
-      for (const tr of voiceLocalStream.getTracks()) {
-        try {
-          tr.stop();
-        } catch (e) {}
-      }
-      voiceLocalStream = null;
-    }
-    if (voiceLocalAudioCtx) {
-      try {
-        voiceLocalAudioCtx.close();
-      } catch (e) {}
-      voiceLocalAudioCtx = null;
-    }
-    voiceLocalAnalyser = null;
-    voiceLocalAnalyserData = null;
-    voiceLocalSpeaking = false;
-    voiceJoined = false;
-    voiceConnecting = false;
-    voiceMuted = false;
-    voiceDeafened = false;
-    voicePeerId = '';
-    voiceSelfName = '';
-    voiceRoomAuctionId = '';
-  }
-
-  async function syncVoiceMesh(peers) {
-    if (!voiceJoined || !voicePeerId || !currentAuction) return;
-    const activeSet = new Set(
-      (peers || []).map((p) => p.peerId || p.peer_id).filter(Boolean)
-    );
-    for (const existingPid of Array.from(voicePeersMap.keys())) {
-      if (!activeSet.has(existingPid)) {
-        closeRemotePeerConnection(existingPid);
-      }
+    const pillEl = document.getElementById('auc-chat-count-pill');
+    if (pillEl) {
+      pillEl.textContent = `${msgs.length} ${msgs.length === 1 ? 'Message' : 'Messages'}`;
     }
 
-    const auctionId = voiceRoomAuctionId || currentAuction.id;
-    for (const peer of peers || []) {
-      const pid = peer.peerId || peer.peer_id;
-      if (!pid || pid === voicePeerId) continue;
-      if (voicePeerId < pid && !voicePeersMap.has(pid)) {
-        try {
-          const entry = createVoicePeerConnection(pid);
-          const offer = await entry.pc.createOffer({ offerToReceiveAudio: true });
-          await entry.pc.setLocalDescription(offer);
-          await waitForIceGatheringComplete(entry.pc, 1800);
-          if (!voiceJoined || !voicePeersMap.has(pid)) continue;
-          await apiPostAuction({
-            action: 'voice-signal',
-            auctionId,
-            peerId: voicePeerId,
-            toPeer: pid,
-            signalType: 'offer',
-            payload: {
-              type: entry.pc.localDescription.type,
-              sdp: entry.pc.localDescription.sdp
-            }
-          });
-        } catch (e) {
-          closeRemotePeerConnection(pid);
-        }
-      }
-    }
-  }
-
-  async function handleIncomingVoiceSignal(sig) {
-    if (!voiceJoined || !voicePeerId || !currentAuction || !sig) return;
-    const fromPeer = sig.fromPeer || sig.from_peer;
-    if (!fromPeer || fromPeer === voicePeerId) return;
-
-    let payload = sig.payload;
-    if (typeof payload === 'string') {
-      try {
-        payload = JSON.parse(payload);
-      } catch (e) {
-        return;
-      }
-    }
-    if (!payload || !payload.sdp) return;
-
-    const sigType = sig.signalType || sig.signal_type || payload.type;
-    const desc = { type: payload.type || sigType, sdp: payload.sdp };
-    const auctionId = voiceRoomAuctionId || currentAuction.id;
-
-    if (desc.type === 'offer') {
-      let entry = voicePeersMap.get(fromPeer);
-      if (!entry) {
-        entry = createVoicePeerConnection(fromPeer);
-      }
-      if (entry.pc.signalingState !== 'stable') {
-        try {
-          await entry.pc.setLocalDescription({ type: 'rollback' });
-        } catch (e) {}
-      }
-      await entry.pc.setRemoteDescription(new RTCSessionDescription(desc));
-      const answer = await entry.pc.createAnswer();
-      await entry.pc.setLocalDescription(answer);
-      await waitForIceGatheringComplete(entry.pc, 1800);
-      if (!voiceJoined) return;
-      await apiPostAuction({
-        action: 'voice-signal',
-        auctionId,
-        peerId: voicePeerId,
-        toPeer: fromPeer,
-        signalType: 'answer',
-        payload: {
-          type: entry.pc.localDescription.type,
-          sdp: entry.pc.localDescription.sdp
-        }
-      });
-    } else if (desc.type === 'answer') {
-      const entry = voicePeersMap.get(fromPeer);
-      if (entry && entry.pc.signalingState === 'have-local-offer') {
-        await entry.pc.setRemoteDescription(new RTCSessionDescription(desc));
-      }
-    }
-  }
-
-  function renderVoiceRoomUI() {
-    const count = Array.isArray(voiceRemoteList) ? voiceRemoteList.length : 0;
-    const hdrCount = document.getElementById('hdr-voice-count');
-    if (hdrCount) hdrCount.textContent = String(count);
-
-    const miniBar = document.getElementById('auc-voice-mini-bar');
-    if (miniBar) miniBar.style.display = voiceJoined ? 'flex' : 'none';
-    const miniCount = document.getElementById('auc-voice-mini-count');
-    if (miniCount) miniCount.textContent = `${count} Live in Voice`;
-    const miniMute = document.getElementById('btn-mini-voice-mute');
-    if (miniMute) {
-      miniMute.textContent = voiceMuted || voiceDeafened ? 'Unmute Mic' : 'Mute Mic';
-      miniMute.classList.toggle('muted', Boolean(voiceMuted || voiceDeafened));
+    const clearBtn = document.getElementById('btn-chat-clear');
+    if (clearBtn) {
+      clearBtn.style.display = canModerate && msgs.length > 0 ? '' : 'none';
     }
 
-    const countPill = document.getElementById('auc-voice-count-pill');
-    if (countPill) countPill.textContent = `${count} Live`;
-
-    const joinBox = document.getElementById('auc-voice-join-box');
-    const activeBox = document.getElementById('auc-voice-active-controls');
-    if (joinBox) joinBox.style.display = voiceJoined ? 'none' : 'flex';
-    if (activeBox) activeBox.style.display = voiceJoined ? 'flex' : 'none';
-
-    const joinBtn = document.getElementById('btn-voice-join');
-    if (joinBtn) {
-      joinBtn.disabled = voiceConnecting || !currentAuction;
-      joinBtn.textContent = voiceConnecting ? 'Connecting Mic...' : 'Join Voice';
-    }
-
-    const muteBtn = document.getElementById('btn-voice-mute');
-    if (muteBtn) {
-      muteBtn.textContent = voiceMuted ? 'Mic: Muted' : 'Mic: Live';
-      muteBtn.classList.toggle('active', Boolean(voiceMuted));
-    }
-
-    const deafenBtn = document.getElementById('btn-voice-deafen');
-    if (deafenBtn) {
-      deafenBtn.textContent = voiceDeafened ? 'Deafen: ON' : 'Deafen: OFF';
-      deafenBtn.classList.toggle('active', Boolean(voiceDeafened));
-    }
-
-    const noteEl = document.getElementById('auc-voice-status-note');
-    if (noteEl) {
-      if (!voiceJoined) {
-        noteEl.textContent = voiceErrorNote || 'Open voice channel — Visitors, Owners & Management can talk live.';
-      } else if (voiceDeafened) {
-        noteEl.textContent = 'Deafened — room audio is silenced and your mic is muted.';
-      } else if (voiceMuted) {
-        noteEl.textContent = 'Listening mode — mic muted. Click Mic: Muted to talk.';
+    const roleHintEl = document.getElementById('auc-chat-role-hint');
+    if (roleHintEl) {
+      if (isMgmtUnlocked()) {
+        roleHintEl.textContent = 'Host';
+      } else if (currentAuction?.viewerRole === 'owner') {
+        const ownerTag = currentAuction.viewerTeamTag || currentAuction.viewerTeamName || 'Team Owner';
+        roleHintEl.textContent = ownerTag;
       } else {
-        noteEl.textContent = 'Live mic active — everyone in the voice room can hear you.';
+        roleHintEl.textContent = 'Visitor';
       }
     }
 
-    const listEl = document.getElementById('auc-voice-peers-list');
+    const nameInput = document.getElementById('input-chat-name');
+    if (nameInput && !nameInput.value && document.activeElement !== nameInput) {
+      const savedName = loadSavedChatName();
+      if (savedName) {
+        nameInput.value = savedName;
+      } else if (currentAuction?.viewerRole === 'owner' && currentAuction?.viewerTeamName) {
+        nameInput.placeholder = `${currentAuction.viewerTeamName} (or custom name)...`;
+      } else if (isMgmtUnlocked()) {
+        nameInput.placeholder = 'Auction Host (or custom name)...';
+      }
+    }
+
+    const listEl = document.getElementById('auc-chat-messages');
     if (!listEl) return;
 
-    if (count === 0) {
-      listEl.innerHTML = '<div class="auc-muted-empty" style="padding:10px;">No one in voice yet. Click Join Voice to start talking.</div>';
+    const sig = `${currentAuction?.id || ''}|${canModerate ? '1' : '0'}|${msgs.map((m) => `${m.id}:${m.at}`).join(',')}`;
+    if (sig === lastRenderedChatSig) {
+      if (forceScroll) {
+        listEl.scrollTop = listEl.scrollHeight;
+      }
       return;
     }
 
-    const canKick = isMgmtUnlocked();
-    listEl.innerHTML = voiceRemoteList
-      .map((p) => {
-        const pid = p.peerId || p.peer_id || '';
-        const name = p.displayName || p.display_name || 'Speaker';
-        const role = String(p.role || 'audience').toLowerCase();
-        const teamName = p.teamName || p.team_name || '';
-        const isSelf = Boolean(voicePeerId && pid === voicePeerId);
-        const isMuted = isSelf ? Boolean(voiceMuted || voiceDeafened) : Boolean(p.muted);
-        const isSpeaking = isSelf
-          ? Boolean(voiceLocalSpeaking && !isMuted)
-          : Boolean(voicePeersMap.get(pid)?.speaking && !isMuted);
+    const wasNearBottom = !lastRenderedChatSig || (listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 48);
+    lastRenderedChatSig = sig;
 
-        const roleLabel =
-          role === 'management'
-            ? 'MGMT'
-            : role === 'owner'
-            ? teamName || 'OWNER'
-            : 'VISITOR';
-        const roleClass = role === 'management' ? 'management' : role === 'owner' ? 'owner' : 'audience';
+    if (!msgs.length) {
+      listEl.innerHTML = '<div class="auc-muted-empty">No messages yet. Say hi or cheer for your franchise!</div>';
+      return;
+    }
 
+    listEl.innerHTML = msgs
+      .map((m) => {
+        const isMgmt = m.role === 'management';
+        const isOwner = m.role === 'owner';
+        const rowCls = isMgmt ? 'auc-chat-msg is-mgmt' : isOwner ? 'auc-chat-msg' : 'auc-chat-msg is-audience';
+        const safeColor = /^#[0-9a-fA-F]{6}$/.test(String(m.teamColor || '')) ? m.teamColor : '';
+        const borderStyle = isOwner && safeColor ? ` style="border-left-color: ${safeColor};"` : '';
+        const badgeCls = isMgmt ? 'auc-chat-badge mgmt' : 'auc-chat-badge';
+        const badgeLabel = isMgmt ? 'HOST' : isOwner ? (m.teamTag || m.teamName || 'OWNER') : 'FAN';
+        const badgeStyle = isOwner && safeColor
+          ? ` style="border-color: ${safeColor}; color: ${safeColor}; background: rgba(15, 23, 42, 0.72);"`
+          : '';
+        const timeStr = formatChatTime(m.at);
+        const delHtml = canModerate && m.id
+          ? `<button type="button" class="auc-chat-del-btn" data-auc-action="chat-delete" data-msg-id="${escapeHtml(m.id)}" title="Delete message" aria-label="Delete message">&times;</button>`
+          : '';
         return `
-          <div class="auc-voice-peer-chip${isSpeaking ? ' speaking' : ''}" data-voice-peer="${escapeHtml(pid)}">
-            <div class="auc-voice-peer-info">
-              <span class="auc-voice-peer-name">${escapeHtml(name)}${isSelf ? ' (You)' : ''}</span>
-              <span class="auc-role-badge ${roleClass}" style="font-size:9px; padding:1px 6px;">${escapeHtml(roleLabel)}</span>
-              <span class="${isMuted ? 'auc-pill-muted' : 'auc-pill-info'}" style="font-size:9px; padding:1px 6px;">${isMuted ? 'Muted' : 'Mic On'}</span>
-              ${isSpeaking ? '<span class="auc-voice-eq" aria-hidden="true"><span></span><span></span><span></span></span>' : ''}
+          <div class="${rowCls}"${borderStyle}>
+            <div class="auc-chat-msg-head">
+              <div class="auc-chat-author-wrap">
+                <span class="${badgeCls}"${badgeStyle}>${escapeHtml(badgeLabel)}</span>
+                <span class="auc-chat-author">${escapeHtml(m.displayName || 'Participant')}</span>
+              </div>
+              <div class="auc-chat-meta-right">
+                ${timeStr ? `<span class="auc-chat-time">${escapeHtml(timeStr)}</span>` : ''}
+                ${delHtml}
+              </div>
             </div>
-            ${
-              canKick && !isSelf
-                ? `<button type="button" class="auc-btn-danger-sm" style="padding:3px 7px; font-size:10px;" data-auc-action="voice-kick" data-peer-id="${escapeHtml(pid)}">Kick</button>`
-                : ''
-            }
+            <div class="auc-chat-body">${escapeHtml(m.text || '')}</div>
           </div>`;
       })
       .join('');
+
+    if (forceScroll || wasNearBottom) {
+      listEl.scrollTop = listEl.scrollHeight;
+    }
   }
 
-  async function syncVoiceRoom(passiveOnly = false) {
-    if (!currentAuction) {
-      voiceRemoteList = [];
-      renderVoiceRoomUI();
+  async function sendLiveChatMessage() {
+    if (!currentAuction || chatSending) return;
+    const msgInput = document.getElementById('input-chat-msg');
+    const nameInput = document.getElementById('input-chat-name');
+    const sendBtn = document.getElementById('btn-chat-send');
+    const text = String(msgInput?.value || '').trim().slice(0, 220);
+    if (!text) {
+      msgInput?.focus();
       return;
     }
-
-    const auctionId = voiceJoined && voiceRoomAuctionId ? voiceRoomAuctionId : currentAuction.id;
-    const payload = {
-      action: 'voice-sync',
-      auctionId
-    };
-    if (!passiveOnly && voiceJoined && voicePeerId) {
-      payload.peerId = voicePeerId;
-      payload.muted = Boolean(voiceMuted || voiceDeafened);
+    const displayName = String(nameInput?.value || '').trim().slice(0, 28);
+    if (displayName) {
+      saveChatName(displayName);
     }
 
+    chatSending = true;
+    if (sendBtn) {
+      sendBtn.disabled = true;
+      sendBtn.textContent = '...';
+    }
     try {
-      const res = await fetch('/api/auction', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) {
-        if (!passiveOnly && res.status === 503) {
-          const errData = await res.json().catch(() => ({}));
-          showToast(errData.error || 'Voice chat tables are not initialized.', 'error');
-        }
-        return;
-      }
-      const data = await res.json().catch(() => ({}));
-      if (data.kicked && voiceJoined) {
-        cleanupVoiceLocalResources();
-        voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
-        renderVoiceRoomUI();
-        showToast('You were removed from the voice chat room by Management.', 'error');
-        return;
-      }
-
-      voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
-      if (!passiveOnly && voiceJoined) {
-        const signals = Array.isArray(data.signals) ? data.signals : [];
-        for (const sig of signals) {
-          try {
-            await handleIncomingVoiceSignal(sig);
-          } catch (e) {}
-        }
-        await syncVoiceMesh(voiceRemoteList);
-      }
-      renderVoiceRoomUI();
-    } catch (e) {}
-  }
-
-  function formatVoiceMicErrorGuidance(err) {
-    const errName = String(err?.name || '');
-    const errMsg = String(err?.message || '');
-    if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || /denied|permission/i.test(errMsg)) {
-      return 'Microphone permission blocked. Click the lock/mic icon in your browser address bar, allow Microphone access, then click Join Voice again.';
-    }
-    if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError' || /not found|no audio|requested device/i.test(errMsg)) {
-      return 'No microphone detected. Connect or enable a microphone in your system sound settings, then click Join Voice again.';
-    }
-    if (errName === 'NotReadableError' || errName === 'TrackStartError' || /in use|busy|could not start/i.test(errMsg)) {
-      return 'Microphone is busy in another app or tab. Close the other audio session and click Join Voice to retry.';
-    }
-    return `Could not access microphone (${errMsg || 'unknown error'}). Check your browser mic permissions and try Join Voice again.`;
-  }
-
-  async function joinVoiceRoom() {
-    if (!currentAuction || voiceJoined || voiceConnecting) return;
-    voiceErrorNote = '';
-
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      voiceErrorNote = 'Microphone unavailable here. Open this page over HTTPS (or localhost) in a modern browser, then click Join Voice.';
-      renderVoiceRoomUI();
-      showToast('Live microphone audio is not supported in this browser or context (requires HTTPS).', 'error');
-      return;
-    }
-
-    const nameInput = document.getElementById('input-voice-name');
-    const typedName = nameInput?.value.trim().slice(0, 28) || '';
-    if (typedName) {
-      saveVoiceName(typedName);
-    }
-    let displayName = typedName || loadSavedVoiceName();
-    if (!displayName) {
-      if (isMgmtUnlocked()) {
-        displayName = 'Management';
-      } else if (PORTAL_MODE === 'owner' && currentAuction.claimedTeamId) {
-        const team = (currentAuction.teams || []).find((t) => t.id === currentAuction.claimedTeamId);
-        displayName = team?.name ? `${team.name} Owner` : 'Team Owner';
-      } else {
-        displayName = 'Audience Fan';
-      }
-    }
-
-    voiceConnecting = true;
-    renderVoiceRoomUI();
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
-
-      voiceLocalStream = stream;
-      voicePeerId = generatePeerId();
-      voiceSelfName = displayName;
-      voiceRoomAuctionId = currentAuction.id;
-      voiceMuted = false;
-      voiceDeafened = false;
-
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        try {
-          voiceLocalAudioCtx = new AudioCtx();
-          voiceLocalAudioCtx.resume().catch(() => {});
-          const src = voiceLocalAudioCtx.createMediaStreamSource(stream);
-          voiceLocalAnalyser = voiceLocalAudioCtx.createAnalyser();
-          voiceLocalAnalyser.fftSize = 256;
-          src.connect(voiceLocalAnalyser);
-          voiceLocalAnalyserData = new Uint8Array(voiceLocalAnalyser.frequencyBinCount);
-        } catch (e) {}
-      }
-
       const data = await apiPostAuction({
-        action: 'voice-join',
+        action: 'send-chat',
         auctionId: currentAuction.id,
-        peerId: voicePeerId,
         displayName,
-        muted: false
+        message: text
       });
-
-      voiceJoined = true;
-      voiceConnecting = false;
-      voiceErrorNote = '';
-      voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
-      applyVoiceTrackStates();
-      startVoiceAnalyserLoop();
-
-      if (voicePollTimer) clearInterval(voicePollTimer);
-      voicePollTimer = setInterval(() => {
-        if (voiceJoined && currentAuction && !document.hidden) {
-          syncVoiceRoom(false);
-        }
-      }, 2000);
-
-      await syncVoiceMesh(voiceRemoteList);
-      renderVoiceRoomUI();
-      showToast('Joined live voice chat room!', 'success');
+      if (msgInput) msgInput.value = '';
+      if (data.auction) {
+        currentAuction = data.auction;
+        renderLiveChatUI(true);
+      } else {
+        await refreshAuctionState(true, true);
+      }
     } catch (err) {
-      cleanupVoiceLocalResources();
-      voiceErrorNote = formatVoiceMicErrorGuidance(err);
-      renderVoiceRoomUI();
-      showToast(err?.message || 'Microphone access denied or unavailable.', 'error');
-    }
-  }
-
-  async function leaveVoiceRoom(silent = false) {
-    const aid = voiceRoomAuctionId || currentAuction?.id || '';
-    const pid = voicePeerId;
-    voiceErrorNote = '';
-    cleanupVoiceLocalResources();
-    if (pid) {
-      voiceRemoteList = (voiceRemoteList || []).filter((p) => (p.peerId || p.peer_id) !== pid);
-    }
-    renderVoiceRoomUI();
-    if (aid && pid) {
-      try {
-        const res = await fetch('/api/auction', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'voice-leave',
-            auctionId: aid,
-            peerId: pid
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (Array.isArray(data.peers)) {
-          voiceRemoteList = data.peers;
-          renderVoiceRoomUI();
-        }
-      } catch (e) {}
-    }
-    if (!silent) {
-      showToast('Left voice chat room.', 'info');
+      showToast(err.message || 'Could not send message.', 'error');
+    } finally {
+      chatSending = false;
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Send';
+      }
+      msgInput?.focus();
     }
   }
 
@@ -2835,7 +2364,7 @@
     renderPoolTable();
     renderAudienceEnhancements();
     renderManagementDock();
-    renderVoiceRoomUI();
+    renderLiveChatUI();
   }
 
   // MODALS HELPERS
@@ -3067,15 +2596,12 @@
       const id = e.target.value;
       if (!id) return;
       try {
-        if (voiceJoined && id !== voiceRoomAuctionId) {
-          await leaveVoiceRoom(true);
-        }
         const data = await apiGetAuction(id);
         if (data.auction) {
           currentAuction = data.auction;
+          lastRenderedChatSig = '';
           setUrlAuctionId(id);
           renderAll();
-          syncVoiceRoom(true);
         }
       } catch (err) {
         showToast(err.message, 'error');
@@ -3283,11 +2809,9 @@
 
     document.getElementById('btn-auc-logout')?.addEventListener('click', async () => {
       try {
-        if (voiceJoined) {
-          await leaveVoiceRoom(true);
-        }
         await apiPostAuction({ action: 'logout-role', scope: PORTAL_MODE });
         globalViewerRole = 'audience';
+        lastRenderedChatSig = '';
         await refreshAuctionState(true, true);
         showToast(PORTAL_MODE === 'management' ? 'Management Console locked.' : 'Team ownership released.', 'info');
       } catch (err) {
@@ -3905,74 +3429,71 @@
       }
     });
 
-    // Live Voice Room Event Listeners + Display Name Persistence
-    const voiceNameInput = document.getElementById('input-voice-name');
-    if (voiceNameInput) {
-      const savedVoiceName = loadSavedVoiceName();
-      if (savedVoiceName && !voiceNameInput.value) {
-        voiceNameInput.value = savedVoiceName;
+    // Live Auction Chat Event Listeners + Display Name Persistence
+    const chatNameInput = document.getElementById('input-chat-name');
+    if (chatNameInput) {
+      const savedChatName = loadSavedChatName();
+      if (savedChatName && !chatNameInput.value) {
+        chatNameInput.value = savedChatName;
       }
-      voiceNameInput.addEventListener('input', () => {
-        saveVoiceName(voiceNameInput.value);
+      chatNameInput.addEventListener('input', () => {
+        saveChatName(chatNameInput.value);
       });
     }
 
-    document.getElementById('btn-header-voice-jump')?.addEventListener('click', () => {
-      const panel = document.getElementById('auc-voice-panel');
+    document.getElementById('btn-header-chat-jump')?.addEventListener('click', () => {
+      const panel = document.getElementById('auc-chat-panel');
       if (panel) {
         panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-      if (!voiceJoined) {
-        document.getElementById('input-voice-name')?.focus();
-      }
+      document.getElementById('input-chat-msg')?.focus();
     });
 
-    document.getElementById('btn-voice-join')?.addEventListener('click', () => joinVoiceRoom());
-    document.getElementById('input-voice-name')?.addEventListener('keydown', (e) => {
+    document.getElementById('btn-chat-send')?.addEventListener('click', () => sendLiveChatMessage());
+    document.getElementById('input-chat-msg')?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        joinVoiceRoom();
+        sendLiveChatMessage();
       }
     });
 
-    const toggleVoiceMute = () => {
-      if (!voiceJoined) return;
-      voiceMuted = !voiceMuted;
-      if (!voiceMuted && voiceDeafened) {
-        voiceDeafened = false;
-      }
-      applyVoiceTrackStates();
-      renderVoiceRoomUI();
-      syncVoiceRoom(false);
-    };
-
-    document.getElementById('btn-voice-mute')?.addEventListener('click', toggleVoiceMute);
-    document.getElementById('btn-mini-voice-mute')?.addEventListener('click', toggleVoiceMute);
-
-    document.getElementById('btn-voice-deafen')?.addEventListener('click', () => {
-      if (!voiceJoined) return;
-      voiceDeafened = !voiceDeafened;
-      applyVoiceTrackStates();
-      renderVoiceRoomUI();
-      syncVoiceRoom(false);
-    });
-
-    document.getElementById('btn-voice-leave')?.addEventListener('click', () => leaveVoiceRoom(false));
-    document.getElementById('btn-mini-voice-leave')?.addEventListener('click', () => leaveVoiceRoom(false));
-
-    document.getElementById('auc-voice-peers-list')?.addEventListener('click', async (e) => {
-      const btn = e.target.closest('[data-auc-action="voice-kick"]');
+    document.getElementById('auc-chat-messages')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-auc-action="chat-delete"]');
       if (!btn || !currentAuction) return;
-      const targetPeerId = btn.getAttribute('data-peer-id');
-      if (!targetPeerId) return;
+      const messageId = btn.getAttribute('data-msg-id');
+      if (!messageId) return;
       try {
-        await apiPostAuction({
-          action: 'voice-kick',
+        const data = await apiPostAuction({
+          action: 'delete-chat',
           auctionId: currentAuction.id,
-          targetPeerId
+          messageId
         });
-        await syncVoiceRoom(false);
-        showToast('Participant removed from voice room.', 'info');
+        if (data.auction) {
+          currentAuction = data.auction;
+          renderLiveChatUI();
+        } else {
+          await refreshAuctionState(true, true);
+        }
+        showToast('Chat message removed.', 'info');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-chat-clear')?.addEventListener('click', async () => {
+      if (!currentAuction) return;
+      try {
+        const data = await apiPostAuction({
+          action: 'clear-chat',
+          auctionId: currentAuction.id
+        });
+        if (data.auction) {
+          currentAuction = data.auction;
+          renderLiveChatUI();
+        } else {
+          await refreshAuctionState(true, true);
+        }
+        showToast('Live chat cleared.', 'info');
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -4000,29 +3521,11 @@
       }
     });
 
-    window.addEventListener('pagehide', () => {
-      const aid = voiceRoomAuctionId || currentAuction?.id || '';
-      if (voiceJoined && voicePeerId && aid) {
-        try {
-          fetch('/api/auction', {
-            method: 'POST',
-            credentials: 'include',
-            keepalive: true,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'voice-leave',
-              auctionId: aid,
-              peerId: voicePeerId
-            })
-          });
-        } catch (e) {}
-      }
-    });
   }
 
   // BOOT & REAL-TIME CROSS-PORTAL SYNC
   bindEvents();
-  refreshAuctionState(false).finally(() => syncVoiceRoom(true));
+  refreshAuctionState(false);
 
   try {
     if (typeof BroadcastChannel === 'function') {
@@ -4030,7 +3533,6 @@
       syncChannel.addEventListener('message', (ev) => {
         if (ev?.data?.type === 'auction-updated' && !document.hidden) {
           refreshAuctionState(true);
-          syncVoiceRoom(true);
         }
       });
     }
@@ -4039,14 +3541,12 @@
   window.addEventListener('storage', (ev) => {
     if (ev.key === 'vtx_auc_sync_ping' && ev.newValue && !document.hidden) {
       refreshAuctionState(true);
-      syncVoiceRoom(true);
     }
   });
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       refreshAuctionState(true);
-      syncVoiceRoom(true);
     }
   });
 
@@ -4058,7 +3558,6 @@
 
   window.addEventListener('online', () => {
     refreshAuctionState(true);
-    syncVoiceRoom(true);
   });
 
   if (pollTimer) clearInterval(pollTimer);
@@ -4067,13 +3566,6 @@
       refreshAuctionState(true);
     }
   }, 1500);
-
-  if (voiceIdlePollTimer) clearInterval(voiceIdlePollTimer);
-  voiceIdlePollTimer = setInterval(() => {
-    if (!document.hidden && currentAuction && !voiceJoined) {
-      syncVoiceRoom(true);
-    }
-  }, 4000);
 
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = setInterval(updateCountdownDisplay, 250);
