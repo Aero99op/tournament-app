@@ -1715,9 +1715,13 @@
       if (controlsSig !== lastRtmControlsSig) {
         lastRtmControlsSig = controlsSig;
         if (isMgmt || isRtmOwner) {
+          const mgmtTag = isMgmt
+            ? `<div class="auc-rtm-acting-tag">ADMIN OVERRIDE • Acting for <strong>${escapeHtml(live.rtmTeamName)}</strong> (On Owner Portal, only ${escapeHtml(live.rtmTeamName)} sees these buttons)</div>`
+            : '';
           controls.innerHTML = `
-            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="MATCH">Exercise RTM Card (${fmtPts(curBid)})</button>
-            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">Decline RTM (Keep Card)</button>
+            ${mgmtTag}
+            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="MATCH">YES — Exercise RTM Card (${fmtPts(curBid)})</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">NO — Decline RTM (Keep Card)</button>
           `;
         } else {
           controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} Owner / Management decision...</span>`;
@@ -1740,14 +1744,18 @@
               return `<button type="button" class="auc-rtm-quick-chip" data-auc-action="rtm-counter-quick" data-raise="${step}"${disabled}>+${step.toLocaleString()}</button>`;
             })
             .join('');
+          const mgmtTag = isMgmt
+            ? `<div class="auc-rtm-acting-tag is-bidder">ADMIN OVERRIDE • Acting for Winning Bidder <strong>${escapeHtml(live.highestTeamName)}</strong> (On Owner Portal, ONLY ${escapeHtml(live.highestTeamName)} can enter a custom amount — ${escapeHtml(live.rtmTeamName)} waits)</div>`
+            : '';
           controls.innerHTML = `
+            ${mgmtTag}
             <div class="auc-rtm-quick-chips">${chips}</div>
             <input type="number" class="auc-input" id="input-rtm-counter-amt" style="max-width:170px;" value="${defaultRaise}" min="${curBid + 1}" max="${maxPermitted}" step="100">
-            <button type="button" class="auc-btn-primary" data-auc-action="rtm-counter-submit">Submit Final Raise</button>
-            <button type="button" class="auc-btn-outline" data-auc-action="rtm-counter-pass">Pass (Let RTM Match at ${fmtPts(curBid)})</button>
+            <button type="button" class="auc-btn-primary" data-auc-action="rtm-counter-submit">Submit ${escapeHtml(live.highestTeamName)} Final Raise</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-counter-pass">Pass — Let ${escapeHtml(live.rtmTeamName)} Match (${fmtPts(curBid)})</button>
           `;
         } else {
-          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.highestTeamName)} ONE final raise or Pass...</span>`;
+          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.highestTeamName)} (Winning Bidder) to enter ONE custom final raise or Pass...</span>`;
         }
       }
     } else if (live.phase === 'RTM_FINAL') {
@@ -1758,9 +1766,13 @@
       if (controlsSig !== lastRtmControlsSig) {
         lastRtmControlsSig = controlsSig;
         if (isMgmt || isRtmOwner) {
+          const mgmtTag = isMgmt
+            ? `<div class="auc-rtm-acting-tag">ADMIN OVERRIDE • Final YES/NO for <strong>${escapeHtml(live.rtmTeamName)}</strong> (On Owner Portal, only ${escapeHtml(live.rtmTeamName)} sees YES / NO)</div>`
+            : '';
           controls.innerHTML = `
-            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="ACCEPT">Accept &amp; Buy via RTM (${fmtPts(curBid)})</button>
-            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">Decline (Sell to ${escapeHtml(live.highestTeamName)} • Keep RTM Card)</button>
+            ${mgmtTag}
+            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="ACCEPT">YES — Buy via RTM (${fmtPts(curBid)})</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">NO — Decline (Sell to ${escapeHtml(live.highestTeamName)} • Keep Card)</button>
           `;
         } else {
           controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} final Accept/Decline...</span>`;
