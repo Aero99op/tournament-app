@@ -170,31 +170,32 @@
                             <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM</span>
                           </div>
                         </div>
-                        <div class="tc-trump-portrait">
+                        <div class="tc-trump-portrait" id="auc-cur-portrait-box">
                           <img id="auc-cur-photo-img" class="tc-trump-photo" src="" alt="Player Portrait" style="display:none;">
                           <div class="auc-player-avatar tc-trump-monogram" id="auc-cur-avatar">P</div>
-                          <div class="tc-portrait-scrim"></div>
+                        </div>
+                        <div class="tc-trump-details">
                           <div class="tc-trump-nameplate">
                             <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
                             <div class="tc-trump-uid">UID: <strong id="auc-cur-uid">-</strong></div>
                           </div>
-                        </div>
-                        <div class="tc-trump-stats">
-                          <div class="tc-stat-cell">
-                            <span>ACTIVE SKILL</span>
-                            <strong id="auc-cur-skill">-</strong>
-                          </div>
-                          <div class="tc-stat-cell">
-                            <span>LOADOUT</span>
-                            <strong id="auc-cur-loadout">-</strong>
-                          </div>
-                          <div class="tc-stat-cell">
-                            <span>BASE PRICE</span>
-                            <strong id="auc-cur-card-base">2,000</strong>
-                          </div>
-                          <div class="tc-stat-cell">
-                            <span>PREV FRANCHISE</span>
-                            <strong id="auc-cur-prev-stat">Fresh</strong>
+                          <div class="tc-trump-stats">
+                            <div class="tc-stat-cell">
+                              <span>ACTIVE SKILL</span>
+                              <strong id="auc-cur-skill">-</strong>
+                            </div>
+                            <div class="tc-stat-cell">
+                              <span>LOADOUT</span>
+                              <strong id="auc-cur-loadout">-</strong>
+                            </div>
+                            <div class="tc-stat-cell">
+                              <span>BASE PRICE</span>
+                              <strong id="auc-cur-card-base">2,000</strong>
+                            </div>
+                            <div class="tc-stat-cell">
+                              <span>PREV FRANCHISE</span>
+                              <strong id="auc-cur-prev-stat">Fresh</strong>
+                            </div>
                           </div>
                         </div>
                       </article>
@@ -349,14 +350,11 @@
         <div class="auc-mgmt-tab-panel active" id="tab-mgmt-hammer">
           <div class="auc-manual-control-bar">
             <div class="auc-manual-mode-row">
-              <label class="auc-check-label auc-manual-mode-label">
-                <input type="checkbox" id="mgmt-manual-mode-toggle">
-                Manual Presentation Mode (Hold between lots &amp; present players manually)
-              </label>
-              <span class="auc-pill-muted" id="mgmt-manual-mode-pill">Auto Progression</span>
+              <span class="auc-manual-mode-label">Strict Manual Presentation — Players only go to the Bidding Table when Management presents them manually.</span>
+              <span class="auc-pill-gold" id="mgmt-manual-mode-pill">Manual Presentation Only</span>
             </div>
             <div class="auc-manual-present-row">
-              <button type="button" class="auc-btn-gold" data-auc-cmd="START_MANUAL" id="btn-mgmt-start-manual">Start Auction Manually</button>
+              <button type="button" class="auc-btn-gold" data-auc-cmd="START_MANUAL" id="btn-mgmt-start-manual">Start Auction Floor</button>
               <select class="auc-input auc-manual-player-select" id="mgmt-present-player-select" aria-label="Select player to present to bidding table">
                 <option value="">Select a player from pool...</option>
               </select>
@@ -366,15 +364,13 @@
           </div>
 
           <div class="auc-hammer-grid">
-            <button type="button" class="auc-btn-primary" data-auc-cmd="START">Start / Present Next Player</button>
             <button type="button" class="auc-btn-outline" data-auc-cmd="PAUSE">Pause Timer</button>
             <button type="button" class="auc-btn-outline" data-auc-cmd="RESUME">Resume Timer</button>
             <button type="button" class="auc-btn-outline" data-auc-cmd="ADD_TIME">+10s Timer</button>
             <button type="button" class="auc-btn-outline" data-auc-cmd="UNDO_BID">Undo Last Bid</button>
             <button type="button" class="auc-btn-emerald" data-auc-cmd="FORCE_SOLD">Hammer SOLD Now</button>
             <button type="button" class="auc-btn-warn" data-auc-cmd="FORCE_UNSOLD">Mark UNSOLD</button>
-            <button type="button" class="auc-btn-outline" data-auc-cmd="NEXT_PLAYER">Settle &amp; Next Player</button>
-            <button type="button" class="auc-btn-outline" data-auc-cmd="REBUILD_UNSOLD">Start / Re-run Unsold Pool</button>
+            <button type="button" class="auc-btn-outline" data-auc-cmd="REBUILD_UNSOLD">Reopen Unsold Pool</button>
             <button type="button" class="auc-btn-outline" id="btn-mgmt-export-csv">Export Results CSV</button>
             <button type="button" class="auc-btn-gold" id="btn-mgmt-new-auction">+ Create Another Auction</button>
             <button type="button" class="auc-btn-danger-sm" data-auc-cmd="RESET_AUCTION">Reset Auction State</button>

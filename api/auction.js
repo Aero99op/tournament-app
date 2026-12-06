@@ -5,6 +5,7 @@
 import crypto from 'crypto';
 import {
   SUPABASE_URL,
+  SUPABASE_ANON_KEY,
   getSupabaseServiceKey,
   getSigningSecret,
   applySecurityHeaders,
@@ -38,7 +39,9 @@ import {
   sanitizeAuctionForClient,
   sanitizePlayerPhoto,
   sanitizeLogoImage,
-  normalizeBranding
+  normalizeBranding,
+  fastMediaHash,
+  buildRealtimeBroadcastPayload
 } from './_lib/auction-engine.js';
 
 const PEER_ID_RE = /^vp_[a-f0-9]{10,24}$/;
@@ -169,6 +172,36 @@ async function fetchAuctionById(auctionId, supabaseKey) {
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 
+async function fetchAuctionMeta(auctionId, supabaseKey) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/auctions?id=eq.${encodeURIComponent(auctionId)}&select=id,status,updated_at,live_state`,
+    {
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`
+      }
+    }
+  );
+  if (!res.ok) throw new Error(`Failed to check auction (${res.status})`);
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+async function fetchAuctionPlayersForPhoto(auctionId, supabaseKey) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/auctions?id=eq.${encodeURIComponent(auctionId)}&select=id,players,live_state`,
+    {
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`
+      }
+    }
+  );
+  if (!res.ok) throw new Error(`Failed to fetch photo (${res.status})`);
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
 const AUCTION_STATUS_PRIORITY = {
   LIVE: 0,
   UNSOLD_ROUND: 0,
@@ -179,7 +212,7 @@ const AUCTION_STATUS_PRIORITY = {
 
 async function listAuctionsSummary(supabaseKey) {
   const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/auctions?select=id,title,status,teams,players,created_at,updated_at&order=created_at.desc`,
+    `${SUPABASE_URL}/rest/v1/auctions?select=id,title,status,created_at,updated_at&order=created_at.desc`,
     {
       headers: {
         apikey: supabaseKey,
@@ -194,8 +227,6 @@ async function listAuctionsSummary(supabaseKey) {
       id: row.id,
       title: row.title,
       status: row.status,
-      teamCount: Array.isArray(row.teams) ? row.teams.length : 0,
-      playerCount: Array.isArray(row.players) ? row.players.length : 0,
       createdAt: row.created_at,
       updatedAt: row.updated_at
     }))
@@ -209,34 +240,76 @@ async function listAuctionsSummary(supabaseKey) {
     });
 }
 
-async function persistAuction(auction, supabaseKey) {
+async function persistAuction(auction, supabaseKey, columns = null) {
   const updatedAt = new Date().toISOString();
   auction.updated_at = updatedAt;
+
+  const fullPatch = {
+    title: auction.title,
+    status: auction.status,
+    management_pass_hash: auction.management_pass_hash,
+    config: auction.config,
+    teams: auction.teams,
+    players: auction.players,
+    live_state: auction.live_state,
+    updated_at: updatedAt
+  };
+  let patchBody = fullPatch;
+  if (Array.isArray(columns) && columns.length > 0) {
+    patchBody = { updated_at: updatedAt };
+    for (const col of columns) {
+      if (Object.prototype.hasOwnProperty.call(fullPatch, col)) {
+        patchBody[col] = fullPatch[col];
+      }
+    }
+  }
+
   const res = await fetch(`${SUPABASE_URL}/rest/v1/auctions?id=eq.${encodeURIComponent(auction.id)}`, {
     method: 'PATCH',
     headers: {
       apikey: supabaseKey,
       Authorization: `Bearer ${supabaseKey}`,
       'Content-Type': 'application/json',
-      Prefer: 'return=representation'
+      Prefer: 'return=minimal'
     },
-    body: JSON.stringify({
-      title: auction.title,
-      status: auction.status,
-      management_pass_hash: auction.management_pass_hash,
-      config: auction.config,
-      teams: auction.teams,
-      players: auction.players,
-      live_state: auction.live_state,
-      updated_at: updatedAt
-    })
+    body: JSON.stringify(patchBody)
   });
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`Database update failed (${res.status}): ${errTxt.slice(0, 120)}`);
   }
-  const rows = await res.json().catch(() => []);
-  return Array.isArray(rows) && rows.length > 0 ? rows[0] : auction;
+  return auction;
+}
+
+async function broadcastAuctionEvent(auction, eventType, supabaseKey) {
+  if (!auction || !auction.id || !supabaseKey) return;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 800) : null;
+  try {
+    const payload = buildRealtimeBroadcastPayload(auction, eventType);
+    await fetch(`${SUPABASE_URL}/realtime/v1/api/broadcast`, {
+      method: 'POST',
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messages: [
+          {
+            topic: `auction:${auction.id}`,
+            event: 'auction_sync',
+            payload
+          }
+        ]
+      }),
+      ...(controller ? { signal: controller.signal } : {})
+    });
+  } catch (e) {
+    // Non-blocking best-effort broadcast; client fallback polling catches up cleanly
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function parseFlexibleNonNegInt(raw, allowNull = false) {
@@ -420,6 +493,20 @@ function parseBulkPlayersText(rawText) {
   return parsed;
 }
 
+function buildClientSerializeOpts(req, body) {
+  if (req.method === 'GET') {
+    return {
+      includeMedia: req.query?.media !== '0',
+      curPhotoHash: sanitizeText(req.query?.curPhotoHash || '', 32)
+    };
+  }
+  const lite = body?.liteResponse === true || body?.liteResponse === '1';
+  return {
+    includeMedia: !lite,
+    curPhotoHash: sanitizeText(body?.curPhotoHash || '', 32)
+  };
+}
+
 export default async function handler(req, res) {
   applySecurityHeaders(res);
   applyCors(req, res, 'GET,POST,OPTIONS', 'Content-Type');
@@ -433,12 +520,56 @@ export default async function handler(req, res) {
   }
 
   const supabaseKey = getSupabaseServiceKey();
+  const realtimeCfg = { url: SUPABASE_URL, apikey: SUPABASE_ANON_KEY };
 
   try {
     if (req.method === 'GET') {
       const requestedId = sanitizeText(req.query?.id || '', 64);
       const preferredPortal = sanitizeText(req.query?.portal || '', 16).toLowerCase();
       const listMode = req.query?.list === '1';
+      const serializeOpts = buildClientSerializeOpts(req, null);
+
+      if (requestedId && req.query?.photoFor) {
+        const pid = sanitizeText(req.query.photoFor, 64);
+        const row = await fetchAuctionPlayersForPhoto(requestedId, supabaseKey);
+        if (!row) {
+          return res.status(404).json({ error: 'Auction not found.' });
+        }
+        const ctx = getAuctionAuthContext(req, row.id, preferredPortal);
+        const target = (Array.isArray(row.players) ? row.players : []).find((p) => p.id === pid);
+        if (!target) {
+          return res.status(404).json({ error: 'Player not found.' });
+        }
+        if (ctx.role === 'audience' && target.status === 'POOL') {
+          return res.status(403).json({ error: 'Player photo hidden until presented to bidding table.' });
+        }
+        const photoUrl = typeof target.photoUrl === 'string' ? target.photoUrl : '';
+        return res.status(200).json({
+          playerId: target.id,
+          photoUrl,
+          photoHash: fastMediaHash(photoUrl)
+        });
+      }
+
+      if (requestedId && req.query?.since && req.query?.lite === '1') {
+        const since = sanitizeText(req.query.since, 64);
+        const meta = await fetchAuctionMeta(requestedId, supabaseKey);
+        if (!meta) {
+          return res.status(404).json({ error: 'Auction not found.' });
+        }
+        const mLive = meta.live_state || {};
+        const timerExpired =
+          mLive.phase === 'BIDDING' &&
+          mLive.roundEndsAt &&
+          Date.now() >= new Date(mLive.roundEndsAt).getTime();
+        if (meta.updated_at && meta.updated_at === since && !timerExpired) {
+          return res.status(200).json({
+            unchanged: true,
+            updatedAt: meta.updated_at,
+            serverNow: Date.now()
+          });
+        }
+      }
 
       if (listMode || !requestedId) {
         const summaries = await listAuctionsSummary(supabaseKey);
@@ -447,6 +578,7 @@ export default async function handler(req, res) {
         if (listMode && !requestedId) {
           return res.status(200).json({
             auctions: summaries,
+            realtime: realtimeCfg,
             viewerRole: authCheck.role,
             hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
           });
@@ -457,6 +589,7 @@ export default async function handler(req, res) {
           return res.status(200).json({
             auction: null,
             auctions: [],
+            realtime: realtimeCfg,
             viewerRole: authCheck.role,
             hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
           });
@@ -468,12 +601,14 @@ export default async function handler(req, res) {
         }
         const resolved = resolveTimerIfElapsed(auction, Date.now());
         if (resolved.changed) {
-          auction = await persistAuction(resolved.auction, supabaseKey);
+          auction = await persistAuction(resolved.auction, supabaseKey, ['status', 'teams', 'players', 'live_state']);
+          await broadcastAuctionEvent(auction, 'lot', supabaseKey);
         }
         const ctx = getAuctionAuthContext(req, auction.id, preferredPortal);
         return res.status(200).json({
-          auction: sanitizeAuctionForClient(auction, ctx),
+          auction: sanitizeAuctionForClient(auction, ctx, serializeOpts),
           auctions: summaries,
+          realtime: realtimeCfg,
           hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
         });
       }
@@ -484,16 +619,19 @@ export default async function handler(req, res) {
       }
       const resolved = resolveTimerIfElapsed(auction, Date.now());
       if (resolved.changed) {
-        auction = await persistAuction(resolved.auction, supabaseKey);
+        auction = await persistAuction(resolved.auction, supabaseKey, ['status', 'teams', 'players', 'live_state']);
+        await broadcastAuctionEvent(auction, 'lot', supabaseKey);
       }
       const ctx = getAuctionAuthContext(req, auction.id, preferredPortal);
       const isMgmtViewer = preferredPortal === 'management' || ctx.role === 'management';
-      const summaries = isMgmtViewer
+      const includeList = req.query?.includeList === '1' || req.query?.lite !== '1';
+      const summaries = isMgmtViewer && includeList
         ? await listAuctionsSummary(supabaseKey)
-        : [{ id: auction.id, title: auction.title, status: auction.status, updated_at: auction.updated_at }];
+        : [{ id: auction.id, title: auction.title, status: auction.status, updatedAt: auction.updated_at }];
       return res.status(200).json({
-        auction: sanitizeAuctionForClient(auction, ctx),
-        auctions: summaries,
+        auction: sanitizeAuctionForClient(auction, ctx, serializeOpts),
+        ...(includeList || !isMgmtViewer ? { auctions: summaries } : {}),
+        realtime: realtimeCfg,
         hasMasterEnvPassword: Boolean(process.env.AUCTION_ADMIN_PASSWORD)
       });
     }
@@ -690,7 +828,8 @@ export default async function handler(req, res) {
       appendCookie(res, buildCookie('vtx_auc_owner', ownerToken, 60 * 60 * 12, isSecure, '/'));
 
       if (timerCheck.changed) {
-        auction = await persistAuction(auction, supabaseKey);
+        auction = await persistAuction(auction, supabaseKey, ['live_state', 'players', 'teams', 'status']);
+        await broadcastAuctionEvent(auction, 'lot', supabaseKey);
       }
 
       return res.status(200).json({
@@ -698,11 +837,16 @@ export default async function handler(req, res) {
         viewerRole: 'owner',
         claimedTeamId: team.id,
         claimedTeamName: team.name,
-        auction: sanitizeAuctionForClient(auction, { role: 'owner', claimedTeamId: team.id })
+        auction: sanitizeAuctionForClient(
+          auction,
+          { role: 'owner', claimedTeamId: team.id },
+          buildClientSerializeOpts(req, body)
+        )
       });
     }
 
     const ctx = getAuctionAuthContext(req, auction.id, preferredPortal);
+    const postSerializeOpts = buildClientSerializeOpts(req, body);
 
     // 5. Place Live Bid (Claimed Owner OR Management override)
     if (action === 'place-bid') {
@@ -723,19 +867,22 @@ export default async function handler(req, res) {
       const bidResult = placeTeamBid(auction, actingTeamId, Date.now(), rawCustomAmount);
       if (!bidResult.ok) {
         if (bidResult.settled || timerCheck.changed) {
-          auction = await persistAuction(auction, supabaseKey);
+          auction = await persistAuction(auction, supabaseKey, ['status', 'teams', 'players', 'live_state']);
+          await broadcastAuctionEvent(auction, 'lot', supabaseKey);
         }
         return res.status(bidResult.status || 400).json({
           error: bidResult.error,
-          auction: sanitizeAuctionForClient(auction, ctx)
+          auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts)
         });
       }
 
-      auction = await persistAuction(auction, supabaseKey);
+      const cols = timerCheck.changed ? ['status', 'teams', 'players', 'live_state'] : ['live_state', 'status'];
+      auction = await persistAuction(auction, supabaseKey, cols);
+      await broadcastAuctionEvent(auction, 'bid', supabaseKey);
       return res.status(200).json({
         success: true,
         amount: bidResult.amount,
-        auction: sanitizeAuctionForClient(auction, ctx)
+        auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts)
       });
     }
 
@@ -767,8 +914,9 @@ export default async function handler(req, res) {
 
         if (decision === 'DECLINE') {
           finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, Date.now());
-          auction = await persistAuction(auction, supabaseKey);
-          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+          auction = await persistAuction(auction, supabaseKey, ['status', 'teams', 'players', 'live_state']);
+          await broadcastAuctionEvent(auction, 'rtm', supabaseKey);
+          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
         }
 
         if (decision === 'EXERCISE' || decision === 'MATCH' || decision === 'OFFER') {
@@ -823,16 +971,18 @@ export default async function handler(req, res) {
 
           if (!bidderMetrics || bidderMetrics.openSlots <= 0 || bidderMetrics.maxPermittedBid < offerAmount) {
             finalizePlayerSale(auction, live.rtmTeamId, offerAmount, true, Date.now());
-            auction = await persistAuction(auction, supabaseKey);
-            return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+            auction = await persistAuction(auction, supabaseKey, ['status', 'teams', 'players', 'live_state']);
+            await broadcastAuctionEvent(auction, 'rtm', supabaseKey);
+            return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
           }
 
           const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
           live.phase = 'RTM_FINAL';
           live.lastEventMsg = `${live.rtmTeamName} used RTM with ${offerAmount.toLocaleString()} PTS on ${currentPlayer?.name || 'player'}! Waiting for ${live.highestTeamName} to choose YES (keep at ${offerAmount.toLocaleString()} PTS) or NO (${live.rtmTeamName} gets player via RTM).`;
           auction.live_state = live;
-          auction = await persistAuction(auction, supabaseKey);
-          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+          auction = await persistAuction(auction, supabaseKey, ['live_state']);
+          await broadcastAuctionEvent(auction, 'rtm', supabaseKey);
+          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
         }
 
         return res.status(400).json({ error: 'Invalid RTM decision.' });
@@ -854,8 +1004,9 @@ export default async function handler(req, res) {
           });
         }
         finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, Date.now());
-        auction = await persistAuction(auction, supabaseKey);
-        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+        auction = await persistAuction(auction, supabaseKey, ['status', 'teams', 'players', 'live_state']);
+        await broadcastAuctionEvent(auction, 'rtm', supabaseKey);
+        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
       }
 
       if (decision === 'NO' || decision === 'DECLINE' || decision === 'PASS') {
@@ -863,8 +1014,9 @@ export default async function handler(req, res) {
           return res.status(400).json({ error: 'RTM team lacks sufficient max permitted bid, slot, or RTM Card.' });
         }
         finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
-        auction = await persistAuction(auction, supabaseKey);
-        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+        auction = await persistAuction(auction, supabaseKey, ['status', 'teams', 'players', 'live_state']);
+        await broadcastAuctionEvent(auction, 'rtm', supabaseKey);
+        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
       }
 
       return res.status(400).json({ error: 'Invalid RTM buyer decision. Use YES or NO.' });
@@ -897,8 +1049,9 @@ export default async function handler(req, res) {
       });
       live.reactions = recent.slice(-16);
       auction.live_state = live;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['live_state']);
+      await broadcastAuctionEvent(auction, 'reaction', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 7b2. Live Broadcast Text Chat (Visitors, Owners & Management — stored in live_state JSONB)
@@ -926,8 +1079,9 @@ export default async function handler(req, res) {
       };
       live.chatMessages = [...prevMsgs, msg].slice(-80);
       auction.live_state = live;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, message: msg, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['live_state']);
+      await broadcastAuctionEvent(auction, 'chat', supabaseKey);
+      return res.status(200).json({ success: true, message: msg, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 7c. Join Live Voice Chat Room (Visitors, Owners & Management)
@@ -1195,11 +1349,7 @@ export default async function handler(req, res) {
         }
       }
       const baseNextConfig = body.useCplPreset ? { ...CPL_PRESET_CONFIG } : normalizeConfig(body.config || auction.config);
-      const nextManual =
-        body.config && body.config.manualPresentation !== undefined
-          ? Boolean(body.config.manualPresentation)
-          : Boolean(auction.config?.manualPresentation);
-      const nextConfig = { ...baseNextConfig, manualPresentation: nextManual, branding: nextBranding };
+      const nextConfig = { ...baseNextConfig, manualPresentation: true, branding: nextBranding };
       auction.config = nextConfig;
 
       // Sync unassigned/fresh team purses & RTM cards if requested or while in SETUP
@@ -1224,8 +1374,9 @@ export default async function handler(req, res) {
         );
       }
 
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['title', 'management_pass_hash', 'config', 'teams']);
+      await broadcastAuctionEvent(auction, 'config', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 8b. Update CPL Official Logo & Auto-Matched Arena Theme Branding
@@ -1252,8 +1403,9 @@ export default async function handler(req, res) {
 
       const curCfg = normalizeConfig(auction.config);
       auction.config = { ...curCfg, branding: nextBranding };
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['config']);
+      await broadcastAuctionEvent(auction, 'branding', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     const sanitizePreAddedPlayersList = (rawList) => {
@@ -1387,8 +1539,9 @@ export default async function handler(req, res) {
       }
 
       auction.teams = teams;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['teams']);
+      await broadcastAuctionEvent(auction, 'teams', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 9b. Add Manual Pre-Added Player to Franchise (Not from Auction Pool)
@@ -1431,8 +1584,9 @@ export default async function handler(req, res) {
       teams[tIdx] = team;
 
       auction.teams = teams;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, player: addedPlayer, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['teams']);
+      await broadcastAuctionEvent(auction, 'teams', supabaseKey);
+      return res.status(200).json({ success: true, player: addedPlayer, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 9c. Remove Manual Pre-Added Player from Franchise (Refunds Purse)
@@ -1459,8 +1613,9 @@ export default async function handler(req, res) {
       teams[tIdx] = team;
 
       auction.teams = teams;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['teams']);
+      await broadcastAuctionEvent(auction, 'teams', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 10. Delete Franchise Team (returns its players back to POOL cleanly)
@@ -1483,8 +1638,9 @@ export default async function handler(req, res) {
         }
         return p;
       });
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['teams', 'players']);
+      await broadcastAuctionEvent(auction, 'teams', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 11. Add Players (Single or Bulk CSV / JSON Text)
@@ -1587,14 +1743,15 @@ export default async function handler(req, res) {
 
       if (addedCount > 0) {
         auction.players = players;
-        auction = await persistAuction(auction, supabaseKey);
+        auction = await persistAuction(auction, supabaseKey, ['players']);
+        await broadcastAuctionEvent(auction, 'pool', supabaseKey);
       }
 
       return res.status(200).json({
         success: true,
         addedCount,
         skippedCount,
-        auction: sanitizeAuctionForClient(auction, ctx)
+        auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts)
       });
     }
 
@@ -1732,8 +1889,9 @@ export default async function handler(req, res) {
       players[idx] = player;
       auction.players = players;
       auction.teams = teams;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['players', 'teams']);
+      await broadcastAuctionEvent(auction, 'pool', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 13. Delete Player
@@ -1749,33 +1907,19 @@ export default async function handler(req, res) {
       if (auction.live_state?.currentPlayerId === playerId) {
         auction.live_state = createDefaultLiveState();
       }
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['players', 'teams', 'live_state']);
+      await broadcastAuctionEvent(auction, 'lot', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
-    // 14. Management Live Auction Flow Controls
+    // 14. Management Live Auction Flow Controls (Strict Manual Presentation Only)
     if (action === 'control-auction') {
       const cmd = String(body.command || '').toUpperCase();
       const live = auction.live_state || createDefaultLiveState();
       const config = normalizeConfig(auction.config);
       const nowMs = Date.now();
 
-      if (cmd === 'START') {
-        if (!Array.isArray(auction.teams) || auction.teams.length < 2) {
-          return res.status(400).json({ error: 'Add at least 2 franchise teams before starting the auction.' });
-        }
-        if (!Array.isArray(auction.players) || !auction.players.some((p) => p.status === 'POOL' || p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE')) {
-          return res.status(400).json({ error: 'Add players to the Auction Pool before starting.' });
-        }
-        presentNextPlayer(auction, nowMs);
-      } else if (cmd === 'SET_MANUAL_MODE') {
-        const enabled = Boolean(body.manualPresentation);
-        auction.config = { ...config, manualPresentation: enabled };
-        live.lastEventMsg = enabled
-          ? 'Manual Presentation Mode enabled — Management will present players one by one.'
-          : 'Auto Progression Mode enabled — next queued player will advance automatically after each lot.';
-        auction.live_state = live;
-      } else if (cmd === 'START_MANUAL') {
+      if (cmd === 'START' || cmd === 'START_MANUAL') {
         if (!Array.isArray(auction.teams) || auction.teams.length < 2) {
           return res.status(400).json({ error: 'Add at least 2 franchise teams before starting the auction.' });
         }
@@ -1814,7 +1958,11 @@ export default async function handler(req, res) {
         live.rtmCounterAllowed = false;
         live.roundEndsAt = null;
         live.pausedRemainingSec = 0;
-        live.lastEventMsg = 'Auction started manually by Management! Select a player to present to the Bidding Table.';
+        live.lastEventMsg = 'Auction floor is LIVE! Management will select and present each player manually to the Bidding Table.';
+        auction.live_state = live;
+      } else if (cmd === 'SET_MANUAL_MODE') {
+        auction.config = { ...config, manualPresentation: true };
+        live.lastEventMsg = 'Strict Manual Presentation Mode active — Management will present players one by one.';
         auction.live_state = live;
       } else if (cmd === 'PAUSE') {
         if (live.phase === 'BIDDING' && live.roundEndsAt) {
@@ -1863,7 +2011,7 @@ export default async function handler(req, res) {
         }
       } else if (cmd === 'FORCE_SOLD') {
         if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
-          return res.status(400).json({ error: 'IPL RTM decision is active — use the RTM banner controls above to accept, raise, or decline.' });
+          return res.status(400).json({ error: 'RTM decision is active — use the RTM banner controls above to continue or decline.' });
         }
         if (live.highestTeamId) {
           settleCurrentLot(auction, nowMs);
@@ -1872,23 +2020,25 @@ export default async function handler(req, res) {
         }
       } else if (cmd === 'FORCE_UNSOLD') {
         if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
-          return res.status(400).json({ error: 'IPL RTM decision is active — resolve or decline RTM first.' });
+          return res.status(400).json({ error: 'RTM decision is active — resolve or decline RTM first.' });
         }
         markCurrentPlayerUnsold(auction, nowMs);
       } else if (cmd === 'NEXT_PLAYER') {
         if (live.phase === 'BIDDING' || live.phase === 'PAUSED') {
           settleCurrentLot(auction, nowMs);
         } else if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
-          return res.status(400).json({ error: 'Complete or decline the active IPL RTM decision before advancing to the next player.' });
+          return res.status(400).json({ error: 'Complete or decline the active RTM decision before continuing.' });
         } else {
-          presentNextPlayer(auction, nowMs);
+          return res.status(400).json({
+            error: 'Players are presented manually only — select a player from the pool and click "Present Selected Player".'
+          });
         }
       } else if (cmd === 'JUMP_PLAYER') {
         if (!Array.isArray(auction.teams) || auction.teams.length < 2) {
           return res.status(400).json({ error: 'Add at least 2 franchise teams before presenting a player.' });
         }
         if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
-          return res.status(400).json({ error: 'Complete or decline the active IPL RTM decision before presenting another player.' });
+          return res.status(400).json({ error: 'Complete or decline the active RTM decision before presenting another player.' });
         }
         const targetPid = sanitizeText(body.playerId || '', 64);
         const players = auction.players || [];
@@ -1943,6 +2093,7 @@ export default async function handler(req, res) {
         live.pausedRemainingSec = 0;
         live.lastEventMsg = `Management presented ${target.name} directly to the Bidding Table (${base.toLocaleString()} PTS).`;
         auction.status = roundType === 'UNSOLD' ? 'UNSOLD_ROUND' : 'LIVE';
+        auction.config = { ...config, manualPresentation: true };
         auction.live_state = live;
       } else if (cmd === 'REBUILD_UNSOLD') {
         let requeued = 0;
@@ -1955,21 +2106,18 @@ export default async function handler(req, res) {
         if (requeued === 0) return res.status(400).json({ error: 'No unsold players to re-enter.' });
         live.roundType = 'UNSOLD';
         auction.status = 'UNSOLD_ROUND';
-        if (config.manualPresentation) {
-          live.phase = 'IDLE';
-          live.currentPlayerId = null;
-          live.basePrice = 0;
-          live.currentBid = 0;
-          live.highestTeamId = null;
-          live.highestTeamName = '';
-          live.bidHistory = [];
-          live.roundEndsAt = null;
-          live.pausedRemainingSec = 0;
-          live.lastEventMsg = 'Unsold Pool reopened! Select an unsold player to present manually.';
-          auction.live_state = live;
-        } else {
-          presentNextPlayer(auction, nowMs);
-        }
+        auction.config = { ...config, manualPresentation: true };
+        live.phase = 'IDLE';
+        live.currentPlayerId = null;
+        live.basePrice = 0;
+        live.currentBid = 0;
+        live.highestTeamId = null;
+        live.highestTeamName = '';
+        live.bidHistory = [];
+        live.roundEndsAt = null;
+        live.pausedRemainingSec = 0;
+        live.lastEventMsg = 'Unsold Pool reopened! Select an unsold player to present manually.';
+        auction.live_state = live;
       } else if (cmd === 'COMPLETE') {
         if (live.currentPlayerId) {
           const curP = (auction.players || []).find((p) => p.id === live.currentPlayerId);
@@ -2012,13 +2160,20 @@ export default async function handler(req, res) {
           p.viaRtm = false;
         });
         auction.status = 'SETUP';
+        auction.config = { ...config, manualPresentation: true };
         auction.live_state = createDefaultLiveState();
       } else {
         return res.status(400).json({ error: 'Unknown control command: ' + cmd });
       }
 
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      const cols =
+        cmd === 'PAUSE' || cmd === 'RESUME' || cmd === 'ADD_TIME' || cmd === 'UNDO_BID' || cmd === 'SET_MANUAL_MODE'
+          ? ['live_state', 'status', 'config']
+          : ['status', 'config', 'teams', 'players', 'live_state'];
+      const evtName = cmd === 'JUMP_PLAYER' ? 'lot' : cmd === 'COMPLETE' ? 'complete' : 'control';
+      auction = await persistAuction(auction, supabaseKey, cols);
+      await broadcastAuctionEvent(auction, evtName, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 14b. Management Kick Participant from Voice Room
@@ -2061,16 +2216,18 @@ export default async function handler(req, res) {
       const prevMsgs = Array.isArray(live.chatMessages) ? live.chatMessages : [];
       live.chatMessages = prevMsgs.filter((m) => m && m.id !== msgId);
       auction.live_state = live;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['live_state']);
+      await broadcastAuctionEvent(auction, 'chat', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     if (action === 'clear-chat') {
       const live = auction.live_state || createDefaultLiveState();
       live.chatMessages = [];
       auction.live_state = live;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      auction = await persistAuction(auction, supabaseKey, ['live_state']);
+      await broadcastAuctionEvent(auction, 'chat', supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx, postSerializeOpts) });
     }
 
     // 15. Delete Entire Auction

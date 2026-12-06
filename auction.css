@@ -2755,15 +2755,15 @@ div.auc-pool-search input {
 /* ==================== COLLECTOR TRUMP CARD SPOTLIGHT ==================== */
 .auc-trump-layout {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 12px;
   align-items: center;
 }
 
 .auc-trump-card {
   position: relative;
   border-radius: 14px;
-  padding: 10px;
+  padding: 9px;
   background: linear-gradient(155deg, #141e32 0%, #090e1a 56%, #11192b 100%);
   border: 1.5px solid rgba(56, 189, 248, 0.52);
   box-shadow:
@@ -2815,7 +2815,7 @@ div.auc-pool-search input {
   justify-content: space-between;
   align-items: center;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .tc-lot-badge {
@@ -2838,11 +2838,12 @@ div.auc-pool-search input {
 
 .tc-trump-portrait {
   position: relative;
-  height: 142px;
+  height: 140px;
   border-radius: 10px;
   overflow: hidden;
-  background: linear-gradient(145deg, #16233a, #0a101d);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 4px;
+  background: radial-gradient(circle at 50% 42%, #1b2a46 0%, #090f1d 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2851,52 +2852,50 @@ div.auc-pool-search input {
 .tc-trump-photo {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: top center;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center;
   display: block;
+  border-radius: 6px;
+  cursor: zoom-in;
 }
 
 .tc-trump-monogram {
-  width: 72px;
-  height: 72px;
-  font-size: 32px;
+  width: 68px;
+  height: 68px;
+  font-size: 30px;
   border-radius: 16px;
 }
 
-.tc-portrait-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    180deg,
-    rgba(5, 8, 14, 0) 26%,
-    rgba(5, 8, 14, 0.58) 60%,
-    rgba(5, 8, 14, 0.96) 98%
-  );
-  pointer-events: none;
+.tc-trump-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .tc-trump-nameplate {
-  position: absolute;
-  left: 9px;
-  right: 9px;
-  bottom: 8px;
-  z-index: 2;
+  position: static;
+  margin-top: 5px;
+  padding: 0 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .tc-trump-nameplate .auc-player-name {
-  font-size: 17px;
+  font-size: 15.5px;
   line-height: 1.15;
   color: #ffffff;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .tc-trump-uid {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-secondary);
-  margin-top: 2px;
 }
 
 .tc-trump-uid strong {
@@ -2904,10 +2903,10 @@ div.auc-pool-search input {
 }
 
 .tc-trump-stats {
-  margin-top: 8px;
+  margin-top: 5px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
+  gap: 4px;
 }
 
 .tc-stat-cell {
@@ -2915,7 +2914,7 @@ div.auc-pool-search input {
   border: 1px solid rgba(148, 163, 184, 0.15);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   border-radius: 7px;
-  padding: 5px 7px;
+  padding: 4px 6px;
   min-width: 0;
 }
 
@@ -3892,12 +3891,12 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
   }
 
   .auc-trump-layout {
-    grid-template-columns: 192px minmax(0, 1fr);
+    grid-template-columns: 214px minmax(0, 1fr);
     gap: 10px;
   }
 
   .tc-trump-portrait {
-    height: 128px;
+    height: 138px;
   }
 }
 
@@ -4063,8 +4062,8 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
   }
   .auc-trump-card {
     display: grid;
-    grid-template-columns: 90px minmax(0, 1fr);
-    gap: 6px;
+    grid-template-columns: 114px minmax(0, 1fr);
+    gap: 8px;
     padding: 6px;
     align-items: stretch;
   }
@@ -4073,23 +4072,26 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
     margin-bottom: 0;
   }
   .tc-trump-portrait {
-    height: 84px;
+    height: 136px;
   }
   .tc-trump-monogram {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     font-size: 18px;
   }
+  .tc-trump-details {
+    justify-content: space-between;
+    gap: 4px;
+  }
   .tc-trump-nameplate {
-    left: 5px;
-    right: 5px;
-    bottom: 4px;
+    margin-top: 0;
+    padding: 0;
   }
   .tc-trump-nameplate .auc-player-name {
-    font-size: 12px;
+    font-size: 13px;
   }
   .tc-trump-uid {
-    font-size: 9px;
+    font-size: 9.5px;
   }
   .tc-trump-stats {
     margin-top: 0;
@@ -4405,15 +4407,15 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
     padding: 6px;
   }
   .auc-trump-card {
-    grid-template-columns: 82px minmax(0, 1fr);
-    gap: 5px;
+    grid-template-columns: 102px minmax(0, 1fr);
+    gap: 6px;
     padding: 6px;
   }
   .tc-trump-portrait {
-    height: 78px;
+    height: 122px;
   }
   .tc-trump-nameplate .auc-player-name {
-    font-size: 11.5px;
+    font-size: 12px;
   }
   .t-val {
     font-size: 13px;
@@ -4467,10 +4469,9 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
 
 @media (max-width: 768px) {
   .tc-trump-monogram {
-    width: 34px;
-    height: 34px;
-    font-size: 15px;
-    transform: translateY(-13px);
+    width: 38px;
+    height: 38px;
+    font-size: 16px;
   }
   .auc-hide-sm,
   .auc-focus-toggle {
@@ -4645,10 +4646,9 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
 
 @media (max-width: 420px) {
   .tc-trump-monogram {
-    width: 30px;
-    height: 30px;
-    font-size: 13px;
-    transform: translateY(-12px);
+    width: 34px;
+    height: 34px;
+    font-size: 14px;
   }
   body[data-portal="audience"] .auc-seat-pod {
     min-width: 0;
@@ -4657,6 +4657,61 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
   body[data-portal="audience"] .auc-aud-kpi strong {
     font-size: 12px;
   }
+}
+
+/* ==================== FULL PHOTO LIGHTBOX OVERLAY ==================== */
+.auc-photo-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: rgba(3, 6, 13, 0.92);
+  backdrop-filter: blur(10px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.auc-photo-lightbox.show {
+  display: flex;
+}
+
+.auc-photo-lightbox-card {
+  position: relative;
+  max-width: min(92vw, 560px);
+  max-height: 90vh;
+  background: linear-gradient(155deg, #111b2e 0%, #070b14 100%);
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.85);
+}
+
+.auc-photo-lightbox-img {
+  max-width: 100%;
+  max-height: calc(85vh - 64px);
+  object-fit: contain;
+  border-radius: 10px;
+  display: block;
+}
+
+.auc-photo-lightbox-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px;
+}
+
+.auc-photo-lightbox-title {
+  font-weight: 700;
+  font-size: 14px;
+  color: #f8fafc;
 }
 
 /* REDUCED MOTION ACCESSIBILITY */

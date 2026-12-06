@@ -124,6 +124,7 @@ function createMemorySupabase() {
     auction_voice_peers: [],
     auction_voice_signals: []
   };
+  const broadcasts = [];
   let nextTourneyId = 100;
   let nextVoiceSigId = 1;
 
@@ -157,6 +158,15 @@ function createMemorySupabase() {
 
   global.fetch = async (url, init = {}) => {
     const urlStr = String(url);
+    if (urlStr.includes('/realtime/v1/api/broadcast')) {
+      const parsed = init.body ? JSON.parse(init.body) : null;
+      if (parsed && Array.isArray(parsed.messages)) {
+        for (const msg of parsed.messages) {
+          broadcasts.push(JSON.parse(JSON.stringify(msg)));
+        }
+      }
+      return makeJsonRes(202, { ok: true });
+    }
     if (!urlStr.includes('/rest/v1/')) {
       return originalFetch(url, init);
     }
@@ -208,6 +218,19 @@ function createMemorySupabase() {
         Object.assign(row, body);
         updated.push({ ...row });
       }
+      const preferHdr = String(init.headers?.Prefer || init.headers?.prefer || '').toLowerCase();
+      if (preferHdr.includes('return=minimal')) {
+        return {
+          ok: true,
+          status: 204,
+          async json() {
+            return null;
+          },
+          async text() {
+            return '';
+          }
+        };
+      }
       return makeJsonRes(200, updated);
     }
 
@@ -222,6 +245,7 @@ function createMemorySupabase() {
 
   return {
     db,
+    broadcasts,
     restore() {
       global.fetch = originalFetch;
     }
@@ -712,6 +736,8 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
       addPlayersRes
     );
     assert.equal(addPlayersRes.statusCode, 200);
+    const skipGuy = addPlayersRes.body.auction.players.find((p) => p.name === 'Skip_Guy');
+    const releasedStar = addPlayersRes.body.auction.players.find((p) => p.name === 'Released_Star');
     const retainedPlayer = addPlayersRes.body.auction.players.find((p) => p.name === 'Retained_Cap');
 
     // Retain Retained_Cap on Team Dhurandhar (deducts 10,000 PTS -> 50,000 left; 3 open slots -> 4,000 reserve -> 46,000 max bid)
@@ -776,7 +802,7 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
     assert.equal(claimPhx.statusCode, 200);
     const phxCookie = extractCookiesHeader(claimPhx);
 
-    // 5. Management starts auction -> Skip_Guy presented -> marked UNSOLD
+    // 5. Management starts floor in IDLE -> manually presents Skip_Guy -> marks UNSOLD -> stays IDLE -> manually presents Released_Star
     const startRes = createRes();
     await auctionHandler(
       createReq({
@@ -788,8 +814,23 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
       startRes
     );
     assert.equal(startRes.statusCode, 200);
-    assert.equal(startRes.body.auction.currentPlayer.name, 'Skip_Guy');
-    assert.equal(startRes.body.auction.liveState.nextBidAmount, 2000);
+    assert.equal(startRes.body.auction.status, 'LIVE');
+    assert.equal(startRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(startRes.body.auction.currentPlayer, null);
+
+    const presentSkipRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: skipGuy.id }
+      }),
+      presentSkipRes
+    );
+    assert.equal(presentSkipRes.statusCode, 200);
+    assert.equal(presentSkipRes.body.auction.currentPlayer.name, 'Skip_Guy');
+    assert.equal(presentSkipRes.body.auction.liveState.nextBidAmount, 2000);
 
     const unsoldCmd = createRes();
     await auctionHandler(
@@ -802,8 +843,21 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
       unsoldCmd
     );
     assert.equal(unsoldCmd.statusCode, 200);
-    // Automatically advances to Released_Star!
-    assert.equal(unsoldCmd.body.auction.currentPlayer.name, 'Released_Star');
+    assert.equal(unsoldCmd.body.auction.liveState.phase, 'IDLE');
+    assert.equal(unsoldCmd.body.auction.currentPlayer, null);
+
+    const presentStarRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: releasedStar.id }
+      }),
+      presentStarRes
+    );
+    assert.equal(presentStarRes.statusCode, 200);
+    assert.equal(presentStarRes.body.auction.currentPlayer.name, 'Released_Star');
 
     // 6. Phoenix opens bidding at 2,000 -> Dhurandhar bids 2,500 (+500 slab) -> Phoenix raises to 3,000
     const bidPhx1 = createRes();
@@ -935,14 +989,29 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
     assert.equal(soldStar.soldToTeamId, dhuTeam.id);
     assert.equal(soldStar.soldPrice, 4000);
 
-    // Verify automatic Unsold Pool Re-Entry for Skip_Guy at full base price (2,000 PTS)!
-    assert.equal(phxBuyerNo.body.auction.status, 'UNSOLD_ROUND');
-    assert.equal(phxBuyerNo.body.auction.liveState.roundType, 'UNSOLD');
-    assert.equal(phxBuyerNo.body.auction.currentPlayer.name, 'Skip_Guy');
-    assert.equal(phxBuyerNo.body.auction.liveState.basePrice, 2000);
+    // Strict manual presentation: returns to IDLE after RTM completion without auto-presenting Skip_Guy
+    assert.equal(phxBuyerNo.body.auction.liveState.phase, 'IDLE');
+    assert.equal(phxBuyerNo.body.auction.currentPlayer, null);
+
+    // Manually present UNSOLD Skip_Guy -> enters UNSOLD_ROUND at full base price (2,000 PTS)!
+    const presentUnsoldSkip = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: skipGuy.id }
+      }),
+      presentUnsoldSkip
+    );
+    assert.equal(presentUnsoldSkip.statusCode, 200);
+    assert.equal(presentUnsoldSkip.body.auction.status, 'UNSOLD_ROUND');
+    assert.equal(presentUnsoldSkip.body.auction.liveState.roundType, 'UNSOLD');
+    assert.equal(presentUnsoldSkip.body.auction.currentPlayer.name, 'Skip_Guy');
+    assert.equal(presentUnsoldSkip.body.auction.liveState.basePrice, 2000);
 
     // Verify Team Dhurandhar purse & RTM cards consumed cleanly (50,000 - 4,000 = 46,000; 0 RTM left)
-    const finalDhu = phxBuyerNo.body.auction.teams.find((t) => t.id === dhuTeam.id);
+    const finalDhu = presentUnsoldSkip.body.auction.teams.find((t) => t.id === dhuTeam.id);
     assert.equal(finalDhu.purseRemaining, 46000);
     assert.equal(finalDhu.rtmCardsRemaining, 0);
 
@@ -1383,6 +1452,7 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
       addP1
     );
     assert.equal(addP1.statusCode, 200);
+    const customStar = addP1.body.auction.players.find((p) => p.name === 'Custom_Star');
 
     const addP2 = createRes();
     await auctionHandler(
@@ -1399,6 +1469,7 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
       addP2
     );
     assert.equal(addP2.statusCode, 200);
+    const fillSlot = addP2.body.auction.players.find((p) => p.name === 'Fill_Slot');
 
     // Add Team C so auction can stay active when Team A reaches 4/4
     const addTeamC = createRes();
@@ -1419,7 +1490,7 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
     );
     assert.equal(addTeamC.statusCode, 200);
 
-    // Start auction -> Custom_Star at 5,000 -> verify Broke_Squad (0 PTS) is blocked with 400
+    // Start auction (opens IDLE) -> manually present Custom_Star at 5,000 -> verify Broke_Squad (0 PTS) is blocked with 400
     const startRes = createRes();
     await auctionHandler(
       createReq({
@@ -1431,7 +1502,21 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
       startRes
     );
     assert.equal(startRes.statusCode, 200);
-    assert.equal(startRes.body.auction.currentPlayer.name, 'Custom_Star');
+    assert.equal(startRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(startRes.body.auction.currentPlayer, null);
+
+    const presentCustomRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: customStar.id }
+      }),
+      presentCustomRes
+    );
+    assert.equal(presentCustomRes.statusCode, 200);
+    assert.equal(presentCustomRes.body.auction.currentPlayer.name, 'Custom_Star');
 
     const emptyPurseBid = createRes();
     await auctionHandler(
@@ -1446,7 +1531,7 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
     assert.equal(emptyPurseBid.statusCode, 400);
     assert.match(emptyPurseBid.body.error, /purse is empty/i);
 
-    // Mark Custom_Star UNSOLD -> moves to Fill_Slot -> Team A buys Fill_Slot (reaches 4/4 full & locked) -> advances to Custom_Star UNSOLD_ROUND at full 5,000 base price!
+    // Mark Custom_Star UNSOLD -> stays IDLE -> manually present Fill_Slot -> Team A buys Fill_Slot (reaches 4/4 full & locked) -> stays IDLE -> manually re-enter Custom_Star in UNSOLD_ROUND at full 5,000 base price!
     const markUnsoldRes = createRes();
     await auctionHandler(
       createReq({
@@ -1458,7 +1543,21 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
       markUnsoldRes
     );
     assert.equal(markUnsoldRes.statusCode, 200);
-    assert.equal(markUnsoldRes.body.auction.currentPlayer.name, 'Fill_Slot');
+    assert.equal(markUnsoldRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(markUnsoldRes.body.auction.currentPlayer, null);
+
+    const presentFillRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: fillSlot.id }
+      }),
+      presentFillRes
+    );
+    assert.equal(presentFillRes.statusCode, 200);
+    assert.equal(presentFillRes.body.auction.currentPlayer.name, 'Fill_Slot');
 
     const teamABid = createRes();
     await auctionHandler(
@@ -1483,15 +1582,28 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
       sellToA
     );
     assert.equal(sellToA.statusCode, 200);
+    assert.equal(sellToA.body.auction.liveState.phase, 'IDLE');
+    assert.equal(sellToA.body.auction.currentPlayer, null);
 
-    // Custom_Star re-enters in UNSOLD_ROUND at its FULL 5,000 customBasePrice (not discounted!)
-    assert.equal(sellToA.body.auction.status, 'UNSOLD_ROUND');
-    assert.equal(sellToA.body.auction.liveState.roundType, 'UNSOLD');
-    assert.equal(sellToA.body.auction.currentPlayer.name, 'Custom_Star');
-    assert.equal(sellToA.body.auction.liveState.basePrice, 5000);
+    // Manually re-present Custom_Star -> enters UNSOLD_ROUND at its FULL 5,000 customBasePrice (not discounted!)
+    const presentUnsoldCustom = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: customStar.id }
+      }),
+      presentUnsoldCustom
+    );
+    assert.equal(presentUnsoldCustom.statusCode, 200);
+    assert.equal(presentUnsoldCustom.body.auction.status, 'UNSOLD_ROUND');
+    assert.equal(presentUnsoldCustom.body.auction.liveState.roundType, 'UNSOLD');
+    assert.equal(presentUnsoldCustom.body.auction.currentPlayer.name, 'Custom_Star');
+    assert.equal(presentUnsoldCustom.body.auction.liveState.basePrice, 5000);
 
     // Verify DHURANDHARS now has 4/4 filled, 0 open, isBidLocked === true, and bidding fails 400
-    const fullTeamA = sellToA.body.auction.teams.find((t) => t.id === teamA.id);
+    const fullTeamA = presentUnsoldCustom.body.auction.teams.find((t) => t.id === teamA.id);
     assert.equal(fullTeamA.filledSlots, 4);
     assert.equal(fullTeamA.openSlots, 0);
     assert.equal(fullTeamA.isBidLocked, true);
@@ -1612,6 +1724,7 @@ test('Mega Auction: 60s Default Timer, Dual-Cookie Portal Isolation, Scoped Logo
       playerRes
     );
     assert.equal(playerRes.statusCode, 200);
+    const clutchPlayer = playerRes.body.auction.players.find((p) => p.name === 'Clutch_One');
 
     const startRes = createRes();
     await auctionHandler(
@@ -1625,6 +1738,21 @@ test('Mega Auction: 60s Default Timer, Dual-Cookie Portal Isolation, Scoped Logo
     );
     assert.equal(startRes.statusCode, 200, JSON.stringify(startRes.body));
     assert.equal(startRes.body.auction.status, 'LIVE');
+    assert.equal(startRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(startRes.body.auction.currentPlayer, null);
+
+    const presentClutchRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: liveRoomId, portal: 'management', command: 'JUMP_PLAYER', playerId: clutchPlayer.id }
+      }),
+      presentClutchRes
+    );
+    assert.equal(presentClutchRes.statusCode, 200);
+    assert.equal(presentClutchRes.body.auction.currentPlayer.id, clutchPlayer.id);
 
     // Newer idle SETUP room created after LIVE room to confirm active LIVE priority
     const newerSetupRes = createRes();
@@ -1869,7 +1997,7 @@ test('Mega Auction: Full 1-Minute Reset on Every Bid, Auto-Sold/Unsold Expiry & 
   assert.equal(b3.amount, 3000);
   assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), tBid3 + 60_000);
 
-  // 7. 59s after final bid -> still open; 60s after final bid -> SOLD + Player_Two presented with fresh 60s
+  // 7. 59s after final bid -> still open; 60s after final bid -> SOLD and returns to IDLE (never auto-presents next player)
   const notYet = resolveTimerIfElapsed(auction, tBid3 + 59_000);
   assert.equal(notYet.changed, false);
   assert.equal(auction.live_state.currentPlayerId, 'pl_1');
@@ -1881,13 +2009,25 @@ test('Mega Auction: Full 1-Minute Reset on Every Bid, Auto-Sold/Unsold Expiry & 
   assert.equal(pl1.status, 'SOLD');
   assert.equal(pl1.soldToTeamId, 'tm_a');
   assert.equal(pl1.soldPrice, 3000);
+  assert.equal(auction.live_state.currentPlayerId, null);
+  assert.equal(auction.live_state.phase, 'IDLE');
+
+  // Management manually presents Player_Two with fresh 60s timer
+  presentNextPlayer(auction, settleTime);
   assert.equal(auction.live_state.currentPlayerId, 'pl_2');
   assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), settleTime + 60_000);
 
-  // 8. Player_Two receives NO bids -> expires at settleTime + 60s -> UNSOLD -> auto Unsold Pool Re-Entry with 60s -> bid at +50s resets +60s
+  // 8. Player_Two receives NO bids -> expires at settleTime + 60s -> Unsold Re-Entry ready in IDLE (no auto-present) -> manual present with 60s -> bid at +50s resets +60s
   const unsoldTime = settleTime + 60_000;
   const unsoldRes = resolveTimerIfElapsed(auction, unsoldTime);
   assert.equal(unsoldRes.changed, true);
+  assert.equal(auction.players.find((p) => p.id === 'pl_2').status, 'UNSOLD_QUEUE');
+  assert.equal(auction.status, 'UNSOLD_ROUND');
+  assert.equal(auction.live_state.roundType, 'UNSOLD');
+  assert.equal(auction.live_state.currentPlayerId, null);
+  assert.equal(auction.live_state.phase, 'IDLE');
+
+  presentNextPlayer(auction, unsoldTime);
   assert.equal(auction.status, 'UNSOLD_ROUND');
   assert.equal(auction.live_state.roundType, 'UNSOLD');
   assert.equal(auction.live_state.currentPlayerId, 'pl_2');
@@ -2009,15 +2149,25 @@ test('Mega Auction: Official IPL 2025 RTM Flow — FORCE_SOLD Trigger, Counter-R
       pAddRes
     );
     assert.equal(pAddRes.statusCode, 200);
+    const [r1, r2, r3, r4] = pAddRes.body.auction.players;
 
-    // Start auction -> presents RTM_RaiseDecline
+    // Start auction (opens in IDLE) -> manually present RTM_RaiseDecline
     const startRes = createRes();
     await auctionHandler(
       createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'START' } }),
       startRes
     );
     assert.equal(startRes.statusCode, 200);
-    assert.equal(startRes.body.auction.currentPlayer.name, 'RTM_RaiseDecline');
+    assert.equal(startRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(startRes.body.auction.currentPlayer, null);
+
+    const presentR1 = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: r1.id } }),
+      presentR1
+    );
+    assert.equal(presentR1.statusCode, 200);
+    assert.equal(presentR1.body.auction.currentPlayer.name, 'RTM_RaiseDecline');
 
     // Standard slab bidding reaches 3,000 (Bravo 2,000 -> Alpha 2,500 -> Bravo 3,000)
     for (const ck of [bravoCookie, alphaCookie, bravoCookie]) {
@@ -2108,7 +2258,17 @@ test('Mega Auction: Official IPL 2025 RTM Flow — FORCE_SOLD Trigger, Counter-R
     const alphaAfterA = bYes.body.auction.teams.find((t) => t.id === alpha.id);
     assert.equal(alphaAfterA.rtmCardsRemaining, 1);
     assert.equal(alphaAfterA.rtmUsed, 0);
-    assert.equal(bYes.body.auction.currentPlayer.name, 'RTM_PricedOut');
+    assert.equal(bYes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(bYes.body.auction.currentPlayer, null);
+
+    // Manually present RTM_PricedOut
+    const presentR2 = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: r2.id } }),
+      presentR2
+    );
+    assert.equal(presentR2.statusCode, 200);
+    assert.equal(presentR2.body.auction.currentPlayer.name, 'RTM_PricedOut');
 
     // Scenario B (RTM Decline): Bravo buys RTM_PricedOut at 2,000 -> Alpha declines RTM -> Bravo wins at 2,000 & Alpha keeps RTM Card
     await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCookie }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }), createRes());
@@ -2133,7 +2293,17 @@ test('Mega Auction: Official IPL 2025 RTM Flow — FORCE_SOLD Trigger, Counter-R
     assert.equal(p2Done.soldPrice, 2000);
     assert.equal(p2Done.viaRtm, false);
     assert.equal(aDeclineB.body.auction.teams.find((t) => t.id === alpha.id).rtmCardsRemaining, 1);
-    assert.equal(aDeclineB.body.auction.currentPlayer.name, 'RTM_PassRefund');
+    assert.equal(aDeclineB.body.auction.liveState.phase, 'IDLE');
+    assert.equal(aDeclineB.body.auction.currentPlayer, null);
+
+    // Manually present RTM_PassRefund
+    const presentR3 = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: r3.id } }),
+      presentR3
+    );
+    assert.equal(presentR3.statusCode, 200);
+    assert.equal(presentR3.body.auction.currentPlayer.name, 'RTM_PassRefund');
 
     // Scenario C (Buyer NO + Revert): Bravo buys at 2,000 -> Alpha offers 6,000 via RTM -> Bravo clicks NO -> Alpha wins at 6,000 & uses 1 RTM Card -> Revert refunds BOTH
     await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCookie }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }), createRes());
@@ -2161,7 +2331,17 @@ test('Mega Auction: Official IPL 2025 RTM Flow — FORCE_SOLD Trigger, Counter-R
     assert.equal(alphaAfterC.purseRemaining, 14000);
     assert.equal(alphaAfterC.rtmCardsRemaining, 0);
     assert.equal(alphaAfterC.rtmUsed, 1);
-    assert.equal(bNoC.body.auction.currentPlayer.name, 'RTM_BidderMaxed');
+    assert.equal(bNoC.body.auction.liveState.phase, 'IDLE');
+    assert.equal(bNoC.body.auction.currentPlayer, null);
+
+    // Manually present RTM_BidderMaxed
+    const presentR4 = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: r4.id } }),
+      presentR4
+    );
+    assert.equal(presentR4.statusCode, 200);
+    assert.equal(presentR4.body.auction.currentPlayer.name, 'RTM_BidderMaxed');
 
     // Revert P3 back to POOL via edit-player -> Alpha recovers both purse (20,000) and RTM card (1)
     const revertRes = createRes();
@@ -2263,6 +2443,7 @@ test('Mega Auction: Strict Tiered Bid Slabs (2k-10k +500, 10k-30k +1000, 30k-60k
     const ckA = await claim(tA.id, 'apx-pass');
     const ckB = await claim(tB.id, 'blz-pass');
 
+    const addAceRes = createRes();
     await auctionHandler(
       createReq({
         method: 'POST',
@@ -2274,8 +2455,10 @@ test('Mega Auction: Strict Tiered Bid Slabs (2k-10k +500, 10k-30k +1000, 30k-60k
           players: [{ name: 'Marquee_Ace', uid: '900', previousTeamId: tA.id, previousPrice: 12000 }]
         }
       }),
-      createRes()
+      addAceRes
     );
+    assert.equal(addAceRes.statusCode, 200);
+    const acePlayer = addAceRes.body.auction.players.find((p) => p.name === 'Marquee_Ace');
 
     const startRes = createRes();
     await auctionHandler(
@@ -2283,7 +2466,16 @@ test('Mega Auction: Strict Tiered Bid Slabs (2k-10k +500, 10k-30k +1000, 30k-60k
       startRes
     );
     assert.equal(startRes.statusCode, 200);
-    assert.equal(startRes.body.auction.liveState.nextBidTierLabel, 'Base & Opening Tier');
+    assert.equal(startRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(startRes.body.auction.currentPlayer, null);
+
+    const presentAceRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: acePlayer.id } }),
+      presentAceRes
+    );
+    assert.equal(presentAceRes.statusCode, 200);
+    assert.equal(presentAceRes.body.auction.liveState.nextBidTierLabel, 'Base & Opening Tier');
 
     const placeStep = async (ck) => {
       const r = createRes();
@@ -3400,6 +3592,267 @@ test('Mega Auction: Team Edit Manual Pre-Added Players, Manual Auction Start & P
     mem.restore();
   }
 });
+
+test('Mega Auction: Strict Manual-Only Presentation, Millisecond Sync Delta/Media Endpoints & Realtime Broadcast Sanitization', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    const samplePng1 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const samplePng2 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    const createResObj = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'Realtime Delta Sync Test',
+          managementPassword: 'SyncPassword#9',
+          useCplPreset: true
+        }
+      }),
+      createResObj
+    );
+    assert.equal(createResObj.statusCode, 201);
+    const aucId = createResObj.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(createResObj);
+    assert.equal(createResObj.body.auction.config.manualPresentation, true);
+
+    // SET_MANUAL_MODE false is ignored — manualPresentation remains strictly true
+    const forceAutoAttempt = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'SET_MANUAL_MODE', manualPresentation: false }
+      }),
+      forceAutoAttempt
+    );
+    assert.equal(forceAutoAttempt.statusCode, 200);
+    assert.equal(forceAutoAttempt.body.auction.config.manualPresentation, true);
+
+    // Add 2 teams with logos & branding CPL logo
+    const t1Res = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'upsert-team', auctionId: aucId, name: 'Sync Sharks', tag: 'SHK', ownerPassword: 'shk-pass', logoUrl: samplePng1 }
+      }),
+      t1Res
+    );
+    assert.equal(t1Res.statusCode, 200);
+    const tSharks = t1Res.body.auction.teams.find((t) => t.tag === 'SHK');
+
+    const t2Res = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'upsert-team', auctionId: aucId, name: 'Pulse Eagles', tag: 'EGL', ownerPassword: 'egl-pass', logoUrl: samplePng2 }
+      }),
+      t2Res
+    );
+    assert.equal(t2Res.statusCode, 200);
+    const tEagles = t2Res.body.auction.teams.find((t) => t.tag === 'EGL');
+
+    const brandRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'update-branding', auctionId: aucId, cplLogoUrl: samplePng1, themePrimary: '#f59e0b' }
+      }),
+      brandRes
+    );
+    assert.equal(brandRes.statusCode, 200);
+
+    // Add two players with photos
+    const addPlayersRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          players: [
+            { name: 'Visible_Presented_Star', uid: '801', role: 'Rusher', photoUrl: samplePng1 },
+            { name: 'Hidden_Pool_Star', uid: '802', role: 'Sniper', photoUrl: samplePng2 }
+          ]
+        }
+      }),
+      addPlayersRes
+    );
+    assert.equal(addPlayersRes.statusCode, 200);
+    const pPresented = addPlayersRes.body.auction.players.find((p) => p.name === 'Visible_Presented_Star');
+    const pHidden = addPlayersRes.body.auction.players.find((p) => p.name === 'Hidden_Pool_Star');
+
+    // START opens floor in IDLE with no auto-presented player
+    const startFloorRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'START' } }),
+      startFloorRes
+    );
+    assert.equal(startFloorRes.statusCode, 200);
+    assert.equal(startFloorRes.body.auction.status, 'LIVE');
+    assert.equal(startFloorRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(startFloorRes.body.auction.currentPlayer, null);
+
+    // NEXT_PLAYER when IDLE rejects with 400 (no automatic queue pop!)
+    const idleNextRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'NEXT_PLAYER' } }),
+      idleNextRes
+    );
+    assert.equal(idleNextRes.statusCode, 400);
+
+    // Audience cannot fetch unpresented POOL player photo (403)
+    const hiddenPhotoRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${aucId}&photoFor=${pHidden.id}&portal=audience`,
+        query: { id: aucId, photoFor: pHidden.id, portal: 'audience' }
+      }),
+      hiddenPhotoRes
+    );
+    assert.equal(hiddenPhotoRes.statusCode, 403);
+
+    // Management manually presents Visible_Presented_Star -> broadcast emitted without base64 or POOL names
+    const jumpRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: pPresented.id, liteResponse: true }
+      }),
+      jumpRes
+    );
+    assert.equal(jumpRes.statusCode, 200);
+    assert.equal(jumpRes.body.auction.mediaStripped, true);
+    assert.equal(jumpRes.body.auction.currentPlayer.name, 'Visible_Presented_Star');
+    assert.equal(jumpRes.body.auction.currentPlayer.hasPhoto, true);
+    assert.ok(jumpRes.body.auction.currentPlayer.photoUrl.startsWith('data:image/'), 'new currentPlayer photo included inline when curPhotoHash not matched');
+    const curHash = jumpRes.body.auction.currentPlayer.photoHash;
+
+    // Inspect Realtime broadcast payload from JUMP_PLAYER
+    const lastBroadcast = mem.broadcasts.at(-1);
+    assert.equal(lastBroadcast.topic, `auction:${aucId}`);
+    assert.equal(lastBroadcast.event, 'auction_sync');
+    const broadcastText = JSON.stringify(lastBroadcast.payload);
+    assert.equal(broadcastText.includes('data:image/'), false, 'Realtime broadcast must never contain base64 images');
+    assert.equal(broadcastText.includes('Hidden_Pool_Star'), false, 'Realtime broadcast must never expose unpresented POOL player names');
+    assert.equal(broadcastText.includes('ownerPassHash'), false, 'Realtime broadcast must never contain password hashes');
+
+    // since + lite=1 short-circuits with { unchanged: true }
+    const latestTs = jumpRes.body.auction.updatedAt;
+    const unchangedGet = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${aucId}&portal=audience&lite=1&since=${encodeURIComponent(latestTs)}`,
+        query: { id: aucId, portal: 'audience', lite: '1', since: latestTs }
+      }),
+      unchangedGet
+    );
+    assert.equal(unchangedGet.statusCode, 200);
+    assert.equal(unchangedGet.body.unchanged, true);
+    assert.equal(unchangedGet.body.auction, undefined);
+
+    // lite=1&media=0&curPhotoHash=<curHash> strips ALL base64 media cleanly while preserving metadata hashes
+    const liteMediaZeroGet = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${aucId}&portal=audience&lite=1&media=0&curPhotoHash=${curHash}`,
+        query: { id: aucId, portal: 'audience', lite: '1', media: '0', curPhotoHash: curHash }
+      }),
+      liteMediaZeroGet
+    );
+    assert.equal(liteMediaZeroGet.statusCode, 200);
+    assert.equal(liteMediaZeroGet.body.auction.mediaStripped, true);
+    assert.equal(liteMediaZeroGet.body.auction.currentPlayer.photoUrl, '', 'curPhotoHash match omits inline base64');
+    assert.equal(liteMediaZeroGet.body.auction.currentPlayer.hasPhoto, true);
+    assert.equal(liteMediaZeroGet.body.auction.config.branding.cplLogoUrl, '');
+    assert.equal(liteMediaZeroGet.body.auction.config.branding.hasCplLogo, true);
+    assert.equal(liteMediaZeroGet.body.auction.teams.every((t) => t.logoUrl === '' && t.hasLogo === true), true);
+
+    // Single photo endpoint returns 200 for presented ON_BLOCK player
+    const photoForRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${aucId}&photoFor=${pPresented.id}&portal=audience`,
+        query: { id: aucId, photoFor: pPresented.id, portal: 'audience' }
+      }),
+      photoForRes
+    );
+    assert.equal(photoForRes.statusCode, 200);
+    assert.equal(photoForRes.body.photoUrl, samplePng1);
+    assert.equal(photoForRes.body.photoHash, curHash);
+
+    // Bid + Sell Visible_Presented_Star -> stays IDLE with Hidden_Pool_Star still in POOL; roster strips photoUrl on media=0
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'place-bid', auctionId: aucId, teamId: tSharks.id } }),
+      createRes()
+    );
+    const sellPresented = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' } }),
+      sellPresented
+    );
+    assert.equal(sellPresented.statusCode, 200);
+    assert.equal(sellPresented.body.auction.liveState.phase, 'IDLE');
+    assert.equal(sellPresented.body.auction.currentPlayer, null);
+
+    const rosterStripCheck = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${aucId}&portal=audience&lite=1&media=0`,
+        query: { id: aucId, portal: 'audience', lite: '1', media: '0' }
+      }),
+      rosterStripCheck
+    );
+    assert.equal(rosterStripCheck.statusCode, 200);
+    const sharkRoster = rosterStripCheck.body.auction.teams.find((t) => t.id === tSharks.id).roster;
+    assert.equal(sharkRoster.length, 1);
+    assert.equal(sharkRoster[0].photoUrl, '');
+    assert.equal(sharkRoster[0].hasPhoto, true);
+
+    // Even REBUILD_UNSOLD keeps phase IDLE and never auto-presents
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: pHidden.id } }),
+      createRes()
+    );
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_UNSOLD' } }),
+      createRes()
+    );
+    const rebuildRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'REBUILD_UNSOLD' } }),
+      rebuildRes
+    );
+    assert.equal(rebuildRes.statusCode, 200);
+    assert.equal(rebuildRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(rebuildRes.body.auction.currentPlayer, null);
+    assert.equal(rebuildRes.body.auction.players.find((p) => p.id === pHidden.id).status, 'UNSOLD_QUEUE');
+  } finally {
+    mem.restore();
+  }
+});
+
 
 
 

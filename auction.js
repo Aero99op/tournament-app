@@ -30,10 +30,36 @@
   let isBidSubmitting = false;
   let activeBidSubmitMode = '';
   let syncInFlight = false;
+  let pendingRefresh = false;
+  let pendingRefreshNeedMedia = false;
+  let pendingRefreshSkipSince = false;
   let mutationEpoch = 0;
   let syncChannel = null;
   let serverClockOffsetMs = 0;
   let lastRtmControlsSig = '';
+
+  // Millisecond Realtime WebSocket + Client Media Cache State
+  let rtConfig = null;
+  let rtSocket = null;
+  let rtTopic = '';
+  let rtJoinRef = '';
+  let rtRefSeq = 1;
+  let rtConnected = false;
+  let rtHeartbeatTimer = null;
+  let rtReconnectTimer = null;
+  let rtBackoffMs = 500;
+  let pollTimeoutTimer = null;
+  let lastSyncedUpdatedAt = '';
+  let lastPoolVersion = '';
+  let lastMediaVersion = '';
+  const playerPhotoCache = new Map();
+  const teamLogoCache = new Map();
+  let cplLogoCache = { hash: '', url: '' };
+  const photoFetchInFlight = new Set();
+  let lastSeatsSig = '';
+  let lastTeamsBoardSig = '';
+  let lastPoolTableSig = '';
+  let lastMgmtSig = '';
 
   function syncServerClock(serverNow, reqStartMs) {
     const srv = Number(serverNow);
@@ -141,6 +167,18 @@
     pill.textContent = text;
   }
 
+  function compareIsoTs(a, b) {
+    if (!a && !b) return 0;
+    if (!a) return -1;
+    if (!b) return 1;
+    const ta = Date.parse(a);
+    const tb = Date.parse(b);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+      return ta > tb ? 1 : -1;
+    }
+    return a === b ? 0 : a > b ? 1 : -1;
+  }
+
   function broadcastSyncPing(auctionId = '') {
     const payload = {
       type: 'auction-updated',
@@ -156,6 +194,387 @@
     try {
       localStorage.setItem('vtx_auc_sync_ping', JSON.stringify(payload));
     } catch (e) {}
+  }
+
+  function getCachedCurPhotoHash() {
+    const cp = currentAuction?.currentPlayer;
+    if (!cp) return '';
+    return cp.photoHash || playerPhotoCache.get(cp.id)?.hash || '';
+  }
+
+  async function fetchSinglePlayerPhoto(auctionId, playerId, expectedHash = '') {
+    if (!auctionId || !playerId) return;
+    const inflightKey = `${auctionId}:${playerId}:${expectedHash}`;
+    if (photoFetchInFlight.has(inflightKey)) return;
+    photoFetchInFlight.add(inflightKey);
+    try {
+      const params = new URLSearchParams({
+        id: auctionId,
+        photoFor: playerId,
+        portal: PORTAL_MODE,
+        _ts: String(Date.now())
+      });
+      const res = await fetch(`/api/auction?${params.toString()}`, {
+        credentials: 'include',
+        cache: 'no-store'
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      const url = typeof data.photoUrl === 'string' ? data.photoUrl : '';
+      const hash = data.photoHash || expectedHash || '';
+      if (url && url.startsWith('data:image/')) {
+        playerPhotoCache.set(playerId, { hash, url });
+        if (currentAuction && currentAuction.id === auctionId) {
+          if (currentAuction.currentPlayer && currentAuction.currentPlayer.id === playerId) {
+            currentAuction.currentPlayer.photoUrl = url;
+            currentAuction.currentPlayer.photoHash = hash;
+          }
+          const matchedP = (currentAuction.players || []).find((p) => p.id === playerId);
+          if (matchedP) {
+            matchedP.photoUrl = url;
+            matchedP.photoHash = hash;
+          }
+          if (typeof renderStageAndOwnerDeck === 'function') {
+            renderStageAndOwnerDeck();
+          }
+        }
+      }
+    } catch (e) {
+    } finally {
+      photoFetchInFlight.delete(inflightKey);
+    }
+  }
+
+  function hydrateAuctionMedia(auction) {
+    if (!auction || typeof auction !== 'object') return auction;
+    let needFullMedia = false;
+
+    if (Array.isArray(auction.teams)) {
+      auction.teams.forEach((t) => {
+        if (!t) return;
+        if (typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/')) {
+          teamLogoCache.set(t.id, { hash: t.logoHash || '', url: t.logoUrl });
+        } else if (t.hasLogo) {
+          const cached = teamLogoCache.get(t.id);
+          if (cached && (!t.logoHash || cached.hash === t.logoHash)) {
+            t.logoUrl = cached.url;
+          } else if (auction.mediaStripped) {
+            needFullMedia = true;
+          }
+        } else {
+          teamLogoCache.delete(t.id);
+        }
+      });
+    }
+
+    const br = auction.config?.branding;
+    if (br) {
+      if (typeof br.cplLogoUrl === 'string' && br.cplLogoUrl.startsWith('data:image/')) {
+        cplLogoCache = { hash: br.cplLogoHash || '', url: br.cplLogoUrl };
+      } else if (br.hasCplLogo) {
+        if (cplLogoCache.url && (!br.cplLogoHash || cplLogoCache.hash === br.cplLogoHash)) {
+          br.cplLogoUrl = cplLogoCache.url;
+        } else if (auction.mediaStripped) {
+          needFullMedia = true;
+        }
+      } else {
+        cplLogoCache = { hash: '', url: '' };
+      }
+    }
+
+    if (Array.isArray(auction.players)) {
+      auction.players.forEach((p) => {
+        if (!p) return;
+        if (typeof p.photoUrl === 'string' && p.photoUrl.startsWith('data:image/')) {
+          playerPhotoCache.set(p.id, { hash: p.photoHash || '', url: p.photoUrl });
+        } else if (p.hasPhoto) {
+          const cached = playerPhotoCache.get(p.id);
+          if (cached && (!p.photoHash || cached.hash === p.photoHash)) {
+            p.photoUrl = cached.url;
+          }
+        }
+      });
+    }
+
+    if (Array.isArray(auction.teams)) {
+      auction.teams.forEach((t) => {
+        if (!t || !Array.isArray(t.roster)) return;
+        t.roster.forEach((rp) => {
+          if (!rp) return;
+          if (typeof rp.photoUrl === 'string' && rp.photoUrl.startsWith('data:image/')) {
+            playerPhotoCache.set(rp.id, { hash: rp.photoHash || '', url: rp.photoUrl });
+          } else if (rp.hasPhoto) {
+            const cached = playerPhotoCache.get(rp.id);
+            if (cached && (!rp.photoHash || cached.hash === rp.photoHash)) {
+              rp.photoUrl = cached.url;
+            }
+          }
+        });
+      });
+    }
+
+    const cp = auction.currentPlayer;
+    if (cp) {
+      if (typeof cp.photoUrl === 'string' && cp.photoUrl.startsWith('data:image/')) {
+        playerPhotoCache.set(cp.id, { hash: cp.photoHash || '', url: cp.photoUrl });
+      } else if (cp.hasPhoto) {
+        const cached = playerPhotoCache.get(cp.id);
+        if (cached && (!cp.photoHash || cached.hash === cp.photoHash)) {
+          cp.photoUrl = cached.url;
+        } else if (auction.id) {
+          fetchSinglePlayerPhoto(auction.id, cp.id, cp.photoHash || '');
+        }
+      }
+    }
+
+    if (needFullMedia && auction.id) {
+      setTimeout(() => refreshAuctionState(true, false, { forceMedia: true }), 0);
+    }
+    return auction;
+  }
+
+  function scheduleNextPoll() {
+    if (pollTimeoutTimer) {
+      clearTimeout(pollTimeoutTimer);
+      pollTimeoutTimer = null;
+    }
+    if (document.hidden) return;
+    const delayMs = rtConnected ? 3000 : 600;
+    pollTimeoutTimer = setTimeout(() => {
+      refreshAuctionState(true).finally(() => {
+        scheduleNextPoll();
+      });
+    }, delayMs);
+  }
+
+  function sendRealtimeNudge(auction) {
+    if (!rtSocket || rtSocket.readyState !== 1 || !rtTopic || !auction?.id) return;
+    try {
+      const ref = String(++rtRefSeq);
+      rtSocket.send(
+        JSON.stringify({
+          topic: rtTopic,
+          event: 'broadcast',
+          payload: {
+            type: 'broadcast',
+            event: 'auction_nudge',
+            payload: { v: auction.updatedAt || new Date().toISOString() }
+          },
+          ref,
+          join_ref: rtJoinRef
+        })
+      );
+    } catch (e) {}
+  }
+
+  function applyRealtimeBroadcastDelta(delta) {
+    if (!delta || !delta.v || !currentAuction) {
+      if (!currentAuction) refreshAuctionState(true);
+      return;
+    }
+    if (compareIsoTs(delta.v, currentAuction.updatedAt) <= 0) {
+      return;
+    }
+    syncServerClock(delta.serverNow);
+    currentAuction.updatedAt = delta.v;
+    lastSyncedUpdatedAt = delta.v;
+    if (delta.status) currentAuction.status = delta.status;
+    if (delta.title) currentAuction.title = delta.title;
+    if (delta.liveState) {
+      const prevChat = currentAuction.liveState?.chatMessages;
+      currentAuction.liveState = {
+        ...delta.liveState,
+        chatMessages: Array.isArray(delta.liveState.chatMessages) ? delta.liveState.chatMessages : prevChat || []
+      };
+    }
+
+    if (delta.currentPlayer) {
+      const cp = { ...delta.currentPlayer };
+      if (cp.hasPhoto) {
+        const cached = playerPhotoCache.get(cp.id);
+        if (cached && (!cp.photoHash || cached.hash === cp.photoHash)) {
+          cp.photoUrl = cached.url;
+        } else {
+          fetchSinglePlayerPhoto(currentAuction.id, cp.id, cp.photoHash || '');
+        }
+      }
+      currentAuction.currentPlayer = cp;
+      if (Array.isArray(currentAuction.players)) {
+        const idx = currentAuction.players.findIndex((p) => p && p.id === cp.id);
+        if (idx >= 0) {
+          currentAuction.players[idx] = {
+            ...currentAuction.players[idx],
+            ...cp,
+            photoUrl: cp.photoUrl || currentAuction.players[idx].photoUrl || ''
+          };
+        } else {
+          currentAuction.players.push(cp);
+        }
+      }
+    } else {
+      currentAuction.currentPlayer = null;
+    }
+
+    if (Array.isArray(delta.teams) && delta.teams.length > 0 && Array.isArray(currentAuction.teams)) {
+      const existingById = new Map(currentAuction.teams.map((t) => [t.id, t]));
+      currentAuction.teams = delta.teams.map((dt) => {
+        const prev = existingById.get(dt.id) || {};
+        return {
+          ...prev,
+          ...dt,
+          logoUrl: prev.logoUrl || teamLogoCache.get(dt.id)?.url || '',
+          roster: prev.roster || [],
+          preAddedPlayers: prev.preAddedPlayers || []
+        };
+      });
+    }
+
+    setSyncPillState('live', 'LIVE SYNC');
+    renderAll();
+
+    const poolChanged = Boolean(delta.poolVersion && delta.poolVersion !== lastPoolVersion);
+    const mediaChanged = Boolean(delta.mediaVersion && delta.mediaVersion !== lastMediaVersion);
+    if (poolChanged || mediaChanged) {
+      refreshAuctionState(true, false, { forceMedia: mediaChanged, skipSince: true });
+    }
+  }
+
+  function closeRealtimeSocket() {
+    rtConnected = false;
+    if (rtHeartbeatTimer) {
+      clearInterval(rtHeartbeatTimer);
+      rtHeartbeatTimer = null;
+    }
+    if (rtReconnectTimer) {
+      clearTimeout(rtReconnectTimer);
+      rtReconnectTimer = null;
+    }
+    if (rtSocket) {
+      try {
+        rtSocket.onopen = null;
+        rtSocket.onmessage = null;
+        rtSocket.onerror = null;
+        rtSocket.onclose = null;
+        rtSocket.close();
+      } catch (e) {}
+      rtSocket = null;
+    }
+    rtTopic = '';
+  }
+
+  function connectRealtimeSocket(auctionId) {
+    if (!auctionId || !rtConfig?.url || !rtConfig?.apikey) return;
+    if (typeof WebSocket !== 'function') return;
+    const nextTopic = `realtime:auction:${auctionId}`;
+    if (rtSocket && rtTopic === nextTopic && (rtSocket.readyState === 0 || rtSocket.readyState === 1)) {
+      return;
+    }
+    closeRealtimeSocket();
+    rtTopic = nextTopic;
+
+    let wsUrl = '';
+    try {
+      const u = new URL(rtConfig.url);
+      const proto = u.protocol === 'http:' ? 'ws:' : 'wss:';
+      wsUrl = `${proto}//${u.host}/realtime/v1/websocket?apikey=${encodeURIComponent(rtConfig.apikey)}&vsn=1.0.0`;
+    } catch (e) {
+      return;
+    }
+
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (e) {
+      return;
+    }
+    rtSocket = ws;
+
+    ws.onopen = () => {
+      if (rtSocket !== ws) return;
+      rtJoinRef = String(++rtRefSeq);
+      try {
+        ws.send(
+          JSON.stringify({
+            topic: nextTopic,
+            event: 'phx_join',
+            payload: {
+              config: {
+                broadcast: { ack: false, self: false },
+                presence: { enabled: false },
+                private: false
+              }
+            },
+            ref: rtJoinRef,
+            join_ref: rtJoinRef
+          })
+        );
+      } catch (e) {}
+      if (rtHeartbeatTimer) clearInterval(rtHeartbeatTimer);
+      rtHeartbeatTimer = setInterval(() => {
+        if (rtSocket === ws && ws.readyState === 1) {
+          try {
+            ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(++rtRefSeq) }));
+          } catch (e) {}
+        }
+      }, 25000);
+    };
+
+    ws.onmessage = (ev) => {
+      if (rtSocket !== ws) return;
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch (e) {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.event === 'phx_reply' && String(msg.ref) === String(rtJoinRef)) {
+        if (msg.payload?.status === 'ok') {
+          rtConnected = true;
+          rtBackoffMs = 500;
+          scheduleNextPoll();
+          refreshAuctionState(true);
+        }
+        return;
+      }
+      if (msg.event === 'broadcast') {
+        const inner = msg.payload || {};
+        const bEvent = inner.event || '';
+        const bPayload = inner.payload || inner;
+        if (bEvent === 'auction_sync') {
+          applyRealtimeBroadcastDelta(bPayload);
+        } else if (bEvent === 'auction_nudge') {
+          if (!currentAuction || (bPayload?.v && compareIsoTs(bPayload.v, currentAuction.updatedAt) > 0)) {
+            refreshAuctionState(true);
+          }
+        }
+      }
+    };
+
+    const handleDisconnect = () => {
+      if (rtSocket !== ws) return;
+      rtConnected = false;
+      if (rtHeartbeatTimer) {
+        clearInterval(rtHeartbeatTimer);
+        rtHeartbeatTimer = null;
+      }
+      rtSocket = null;
+      scheduleNextPoll();
+      const targetAuc = currentAuction?.id;
+      if (!document.hidden && targetAuc && rtReconnectTimer === null) {
+        const wait = rtBackoffMs;
+        rtBackoffMs = Math.min(5000, rtBackoffMs * 2);
+        rtReconnectTimer = setTimeout(() => {
+          rtReconnectTimer = null;
+          if (!document.hidden && currentAuction?.id === targetAuc) {
+            connectRealtimeSocket(targetAuc);
+          }
+        }, wait);
+      }
+    };
+
+    ws.onerror = handleDisconnect;
+    ws.onclose = handleDisconnect;
   }
 
   function getUrlAuctionId() {
@@ -186,31 +605,48 @@
     } catch (e) {}
   }
 
-  async function apiGetAuction(id = '') {
+  async function apiGetAuction(id = '', opts = {}) {
     const params = new URLSearchParams();
     if (id) params.set('id', id);
     params.set('portal', PORTAL_MODE);
+    if (opts.lite) params.set('lite', '1');
+    if (opts.since) params.set('since', opts.since);
+    if (opts.media === false) params.set('media', '0');
+    if (opts.includeList) params.set('includeList', '1');
+    if (opts.curPhotoHash) params.set('curPhotoHash', opts.curPhotoHash);
     params.set('_ts', String(Date.now()));
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 6500) : null;
     const reqStartMs = Date.now();
-    const res = await fetch(`/api/auction?${params.toString()}`, {
-      credentials: 'include',
-      cache: 'no-store'
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(data.error || `Failed to load auction (${res.status})`);
-      err.status = res.status;
-      throw err;
+    try {
+      const res = await fetch(`/api/auction?${params.toString()}`, {
+        credentials: 'include',
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.error || `Failed to load auction (${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+      syncServerClock(data?.auction?.serverNow ?? data?.serverNow, reqStartMs);
+      return data;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
-    syncServerClock(data?.auction?.serverNow, reqStartMs);
-    return data;
   }
 
   async function apiPostAuction(payload) {
     mutationEpoch += 1;
+    const actionName = String(payload?.action || '');
+    const heavyActions = new Set(['update-branding', 'upsert-team', 'add-players', 'edit-player', 'create-auction']);
+    const useLiteResp = Boolean(currentAuction?.id && !heavyActions.has(actionName));
     const bodyWithPortal = {
       ...(payload || {}),
-      portal: payload?.portal || PORTAL_MODE
+      portal: payload?.portal || PORTAL_MODE,
+      ...(useLiteResp ? { liteResponse: true, curPhotoHash: getCachedCurPhotoHash() } : {})
     };
     const reqStartMs = Date.now();
     const res = await fetch('/api/auction', {
@@ -224,32 +660,59 @@
     syncServerClock(data?.auction?.serverNow, reqStartMs);
     if (!res.ok) {
       if (data.auction) {
+        hydrateAuctionMedia(data.auction);
         currentAuction = data.auction;
+        if (data.auction.updatedAt) lastSyncedUpdatedAt = data.auction.updatedAt;
+        if (data.auction.poolVersion) lastPoolVersion = data.auction.poolVersion;
+        if (data.auction.mediaVersion) lastMediaVersion = data.auction.mediaVersion;
         renderAll();
       }
       throw new Error(data.error || `Request failed (${res.status})`);
     }
     if (data.auction) {
+      hydrateAuctionMedia(data.auction);
       currentAuction = data.auction;
+      if (data.auction.updatedAt) lastSyncedUpdatedAt = data.auction.updatedAt;
+      if (data.auction.poolVersion) lastPoolVersion = data.auction.poolVersion;
+      if (data.auction.mediaVersion) lastMediaVersion = data.auction.mediaVersion;
+      sendRealtimeNudge(currentAuction);
     }
     broadcastSyncPing(currentAuction?.id || bodyWithPortal.auctionId || '');
     return data;
   }
 
-  async function refreshAuctionState(silent = false, force = false) {
-    if (syncInFlight && !force) return;
+  async function refreshAuctionState(silent = false, force = false, opts = {}) {
+    if (syncInFlight && !force) {
+      pendingRefresh = true;
+      if (opts.forceMedia) pendingRefreshNeedMedia = true;
+      if (opts.skipSince) pendingRefreshSkipSince = true;
+      return;
+    }
     syncInFlight = true;
     const startEpoch = mutationEpoch;
     try {
       const urlId = getUrlAuctionId();
       const targetId = PORTAL_MODE === 'management' ? (currentAuction?.id || urlId) : (urlId || currentAuction?.id);
+      const isSameLoadedRoom = Boolean(targetId && currentAuction && currentAuction.id === targetId);
+      const needMedia = Boolean(opts.forceMedia) || !isSameLoadedRoom;
+      const getOpts = isSameLoadedRoom
+        ? {
+            lite: true,
+            since: force || opts.skipSince || opts.forceMedia ? '' : lastSyncedUpdatedAt,
+            media: needMedia,
+            curPhotoHash: getCachedCurPhotoHash(),
+            includeList: PORTAL_MODE === 'management' && auctionSummaries.length === 0
+          }
+        : {};
+
       let data;
       try {
-        data = await apiGetAuction(targetId);
+        data = await apiGetAuction(targetId, getOpts);
       } catch (err) {
         if (err && err.status === 404 && targetId) {
           if (PORTAL_MODE !== 'management' && urlId) {
             currentAuction = null;
+            lastSyncedUpdatedAt = '';
             globalViewerRole = 'audience';
             renderAll();
             setSyncPillState('reconnecting', 'ROOM NOT FOUND');
@@ -258,6 +721,7 @@
           }
           clearUrlAuctionId();
           currentAuction = null;
+          lastSyncedUpdatedAt = '';
           data = await apiGetAuction('');
         } else {
           throw err;
@@ -266,14 +730,39 @@
       if (mutationEpoch !== startEpoch && !force) {
         return;
       }
-      auctionSummaries = Array.isArray(data.auctions) ? data.auctions : [];
+      if (data.realtime) {
+        rtConfig = data.realtime;
+      }
+      if (data.unchanged) {
+        setSyncPillState('live', 'LIVE SYNC');
+        return;
+      }
+      if (Array.isArray(data.auctions)) {
+        auctionSummaries = data.auctions;
+      }
       hasMasterEnvPassword = Boolean(data.hasMasterEnvPassword);
       if (data.auction) {
+        if (
+          !force &&
+          currentAuction &&
+          currentAuction.id === data.auction.id &&
+          data.auction.updatedAt &&
+          currentAuction.updatedAt &&
+          compareIsoTs(data.auction.updatedAt, currentAuction.updatedAt) < 0
+        ) {
+          return;
+        }
+        hydrateAuctionMedia(data.auction);
         currentAuction = data.auction;
+        lastSyncedUpdatedAt = data.auction.updatedAt || '';
+        lastPoolVersion = data.auction.poolVersion || '';
+        lastMediaVersion = data.auction.mediaVersion || '';
         globalViewerRole = data.auction.viewerRole || data.viewerRole || 'audience';
         setUrlAuctionId(currentAuction.id);
+        connectRealtimeSocket(currentAuction.id);
       } else {
         currentAuction = null;
+        lastSyncedUpdatedAt = '';
         globalViewerRole = data.viewerRole || 'audience';
       }
       setSyncPillState('live', 'LIVE SYNC');
@@ -283,6 +772,14 @@
       if (!silent) showToast(err.message, 'error');
     } finally {
       syncInFlight = false;
+      if (pendingRefresh) {
+        const queuedMedia = pendingRefreshNeedMedia;
+        const queuedSkipSince = pendingRefreshSkipSince;
+        pendingRefresh = false;
+        pendingRefreshNeedMedia = false;
+        pendingRefreshSkipSince = false;
+        setTimeout(() => refreshAuctionState(true, false, { forceMedia: queuedMedia, skipSince: queuedSkipSince }), 0);
+      }
     }
   }
 
@@ -339,8 +836,8 @@
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Browser canvas is unavailable for image processing.');
 
-    let maxW = 360;
-    let maxH = 440;
+    let maxW = 480;
+    let maxH = 600;
     const encodeAttempt = (wCap, hCap, format, quality) => {
       const scale = Math.min(1, wCap / (img.naturalWidth || img.width || 1), hCap / (img.naturalHeight || img.height || 1));
       canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width || 1) * scale));
@@ -1169,6 +1666,35 @@
     const cfg = currentAuction.config || {};
     const live = currentAuction.liveState || {};
 
+    const seatsSig = [
+      currentAuction.id,
+      PORTAL_MODE,
+      currentAuction.viewerRole,
+      currentAuction.claimedTeamId || '',
+      live.phase || '',
+      live.highestTeamId || '',
+      live.currentBid || 0,
+      cfg.purseCap || 0,
+      cfg.squadSize || 0,
+      teams
+        .map((t) => [
+          t.id,
+          t.name,
+          t.tag,
+          t.color || '',
+          typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/') ? t.logoHash || '1' : '0',
+          t.purseRemaining || 0,
+          t.filledSlots || 0,
+          t.openSlots || 0,
+          t.rtmCardsRemaining || 0,
+          t.isBidLocked ? 1 : 0
+        ].join(','))
+        .join('|')
+    ].join('::');
+
+    if (seatsSig === lastSeatsSig) return;
+    lastSeatsSig = seatsSig;
+
     if (teams.length === 0) {
       leftBox.innerHTML = '<div class="auc-seat-pod"><span style="font-size:11px; color:#64748b;">Waiting for franchises...</span></div>';
       rightBox.innerHTML = '<div class="auc-seat-pod"><span style="font-size:11px; color:#64748b;">No seats occupied</span></div>';
@@ -1561,8 +2087,8 @@
           h.textContent = 'Ready at the Bidding Table';
           s.textContent =
             PORTAL_MODE === 'management'
-              ? 'Use Live Hammer below to start auto or manual presentation.'
-              : 'Management will start presenting players from the pool shortly.';
+              ? 'Use "Start Auction Floor" below, then select any player to present to the Bidding Table.'
+              : 'Management will select and present players manually shortly.';
         }
       }
       renderCompletedRostersSummary();
@@ -1596,11 +2122,15 @@
           photoEl.src = curPlayer.photoUrl;
         }
         photoEl.alt = curPlayer.name || 'Player Portrait';
+        photoEl.dataset.playerName = curPlayer.name || 'Player';
+        photoEl.title = 'Click to view full photo';
         photoEl.style.display = 'block';
         if (avatarEl) avatarEl.style.display = 'none';
       } else {
         if (photoEl) {
           photoEl.removeAttribute('src');
+          photoEl.removeAttribute('data-player-name');
+          photoEl.removeAttribute('title');
           photoEl.style.display = 'none';
         }
         if (avatarEl) {
@@ -2093,6 +2623,43 @@
     const cfg = currentAuction.config || {};
     const live = currentAuction.liveState || {};
 
+    const teamsBoardSig = [
+      currentAuction.id,
+      PORTAL_MODE,
+      currentAuction.viewerRole,
+      currentAuction.claimedTeamId || '',
+      live.highestTeamId || '',
+      cfg.purseCap || 0,
+      cfg.squadSize || 0,
+      teams
+        .map((t) =>
+          [
+            t.id,
+            t.name,
+            t.tag,
+            t.color || '',
+            typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/') ? t.logoHash || '1' : '0',
+            t.purseRemaining || 0,
+            t.maxPermittedBid || 0,
+            t.filledSlots || 0,
+            t.openSlots || 0,
+            t.preFilledSlots || 0,
+            t.reserveHeld || 0,
+            t.rtmCardsRemaining || 0,
+            t.hasDuplicateSkill ? 1 : 0,
+            t.isBidLocked ? 1 : 0,
+            t.hasOwnerPassword ? 1 : 0,
+            (t.roster || [])
+              .map((p) => `${p.id}:${p.name}:${p.role}:${p.activeSkill || ''}:${p.status}:${p.soldPrice}:${p.viaRtm ? 1 : 0}:${p.photoHash || (p.photoUrl ? '1' : '0')}`)
+              .join(';')
+          ].join(',')
+        )
+        .join('|')
+    ].join('::');
+
+    if (teamsBoardSig === lastTeamsBoardSig) return;
+    lastTeamsBoardSig = teamsBoardSig;
+
     if (teams.length === 0) {
       grid.innerHTML = '<div class="auc-panel auc-muted-empty" style="grid-column:1/-1;">Management has not created any franchises yet.</div>';
       return;
@@ -2223,6 +2790,37 @@
         })
       : list;
 
+    const poolSig = [
+      currentAuction.id,
+      isMgmt ? 1 : 0,
+      activePoolTab,
+      q,
+      hiddenPoolCount,
+      filteredList
+        .map((p) =>
+          [
+            p.id,
+            p.name || '',
+            p.uid || '',
+            p.role || '',
+            p.activeSkill || '',
+            p.loadout || '',
+            p.effectiveBasePrice || 0,
+            p.previousTeamName || '',
+            p.previousPrice || 0,
+            p.status || '',
+            p.soldToTeamName || '',
+            p.soldPrice || 0,
+            p.viaRtm ? 1 : 0,
+            p.photoHash || (p.photoUrl ? '1' : '0')
+          ].join(',')
+        )
+        .join('|')
+    ].join('::');
+
+    if (poolSig === lastPoolTableSig) return;
+    lastPoolTableSig = poolSig;
+
     if (filteredList.length === 0) {
       if (q) {
         const tabLabel = activePoolTab === 'UNSOLD' ? 'Unsold List' : activePoolTab === 'SOLD' ? 'Sold & Retained' : 'Upcoming Queue';
@@ -2325,89 +2923,114 @@
     const teams = currentAuction.teams || [];
     const cfg = currentAuction.config || {};
 
-    // Populate team dropdown in Add Single Player
-    const prevSel = document.getElementById('mgmt-pl-prev-team');
-    if (prevSel) {
-      const old = prevSel.value;
-      prevSel.innerHTML =
-        '<option value="">None (Fresh Entry)</option>' +
-        teams.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join('');
-      if (old) prevSel.value = old;
-    }
-
     const allowedBuysInput = document.getElementById('mgmt-team-allowed-buys');
     if (allowedBuysInput) {
       allowedBuysInput.max = String(cfg.squadSize ?? 30);
     }
 
-    // Sync Manual Start & Presentation Mode Controls
-    const manualToggle = document.getElementById('mgmt-manual-mode-toggle');
-    if (manualToggle) {
-      manualToggle.checked = Boolean(cfg.manualPresentation);
-    }
+    // Strict Manual Presentation Controls
     const manualPill = document.getElementById('mgmt-manual-mode-pill');
     if (manualPill) {
-      manualPill.textContent = cfg.manualPresentation ? 'Manual Presentation' : 'Auto Progression';
+      manualPill.textContent = 'Manual Presentation Only';
     }
+    const livePhase = currentAuction.liveState?.phase || 'IDLE';
+    const isFloorLive =
+      currentAuction.status === 'LIVE' ||
+      currentAuction.status === 'UNSOLD_ROUND' ||
+      livePhase === 'BIDDING' ||
+      livePhase === 'PAUSED' ||
+      livePhase === 'RTM_PENDING' ||
+      livePhase === 'RTM_COUNTER' ||
+      livePhase === 'RTM_FINAL';
     const startManualBtn = document.getElementById('btn-mgmt-start-manual');
     if (startManualBtn) {
-      const livePhase = currentAuction.liveState?.phase || 'IDLE';
-      const isFloorLive =
-        currentAuction.status === 'LIVE' ||
-        currentAuction.status === 'UNSOLD_ROUND' ||
-        livePhase === 'BIDDING' ||
-        livePhase === 'PAUSED' ||
-        livePhase === 'RTM_PENDING' ||
-        livePhase === 'RTM_COUNTER' ||
-        livePhase === 'RTM_FINAL';
       startManualBtn.disabled = isFloorLive;
-      startManualBtn.textContent = isFloorLive ? 'Auction Floor Live' : 'Start Auction Manually';
+      startManualBtn.textContent = isFloorLive ? 'Auction Floor Live' : 'Start Auction Floor';
     }
 
-    const presentSel = document.getElementById('mgmt-present-player-select');
-    if (presentSel) {
-      const prevVal = presentSel.value;
-      const allPlayers = currentAuction.players || [];
-      const mainAvail = allPlayers.filter((p) => p.status === 'POOL');
-      const unsoldAvail = allPlayers.filter((p) => p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE');
-      let optHtml = '<option value="">Select a player from pool...</option>';
-      if (mainAvail.length > 0) {
-        optHtml +=
-          '<optgroup label="Main Auction Pool">' +
-          mainAvail
-            .map(
-              (p) =>
-                `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.role || 'Flex')} • ${fmtPts(p.effectiveBasePrice)})</option>`
-            )
-            .join('') +
-          '</optgroup>';
-      }
-      if (unsoldAvail.length > 0) {
-        optHtml +=
-          '<optgroup label="Unsold Pool">' +
-          unsoldAvail
-            .map(
-              (p) =>
-                `<option value="${escapeHtml(p.id)}">[Unsold] ${escapeHtml(p.name)} (${escapeHtml(p.role || 'Flex')} • ${fmtPts(p.effectiveBasePrice)})</option>`
-            )
-            .join('') +
-          '</optgroup>';
-      }
-      presentSel.innerHTML = optHtml;
-      if (prevVal && (mainAvail.some((p) => p.id === prevVal) || unsoldAvail.some((p) => p.id === prevVal))) {
-        presentSel.value = prevVal;
-      }
-    }
+    const allPlayers = currentAuction.players || [];
+    const mainAvail = allPlayers.filter((p) => p.status === 'POOL');
+    const unsoldAvail = allPlayers.filter((p) => p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE');
 
-    // Management Teams List
-    const teamsListEl = document.getElementById('auc-mgmt-teams-list');
-    if (teamsListEl) {
-      teamsListEl.innerHTML =
-        teams.length === 0
-          ? '<div class="auc-muted-empty">No franchises created yet. Use the form above to build teams and assign Owner Passwords.</div>'
-          : teams
+    const mgmtSig = [
+      currentAuction.id,
+      cfg.squadSize ?? 4,
+      teams
+        .map((t) =>
+          [
+            t.id,
+            t.name,
+            t.tag,
+            t.color || '',
+            typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/') ? t.logoHash || '1' : '0',
+            t.purseRemaining || 0,
+            t.filledSlots || 0,
+            t.openSlots || 0,
+            t.preAddedCount || 0,
+            t.preFilledSlots || 0,
+            t.rtmCardsRemaining || 0,
+            t.hasOwnerPassword ? 1 : 0
+          ].join(',')
+        )
+        .join('|'),
+      mainAvail.map((p) => `${p.id}:${p.name}:${p.role || ''}:${p.effectiveBasePrice || 0}`).join('|'),
+      unsoldAvail.map((p) => `${p.id}:${p.name}:${p.role || ''}:${p.effectiveBasePrice || 0}`).join('|')
+    ].join('::');
+
+    if (mgmtSig !== lastMgmtSig) {
+      lastMgmtSig = mgmtSig;
+
+      // Populate team dropdown in Add Single Player
+      const prevSel = document.getElementById('mgmt-pl-prev-team');
+      if (prevSel) {
+        const old = prevSel.value;
+        prevSel.innerHTML =
+          '<option value="">None (Fresh Entry)</option>' +
+          teams.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join('');
+        if (old) prevSel.value = old;
+      }
+
+      const presentSel = document.getElementById('mgmt-present-player-select');
+      if (presentSel) {
+        const prevVal = presentSel.value;
+        let optHtml = '<option value="">Select a player from pool...</option>';
+        if (mainAvail.length > 0) {
+          optHtml +=
+            '<optgroup label="Main Auction Pool">' +
+            mainAvail
               .map(
-                (t) => `
+                (p) =>
+                  `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.role || 'Flex')} • ${fmtPts(p.effectiveBasePrice)})</option>`
+              )
+              .join('') +
+            '</optgroup>';
+        }
+        if (unsoldAvail.length > 0) {
+          optHtml +=
+            '<optgroup label="Unsold Pool">' +
+            unsoldAvail
+              .map(
+                (p) =>
+                  `<option value="${escapeHtml(p.id)}">[Unsold] ${escapeHtml(p.name)} (${escapeHtml(p.role || 'Flex')} • ${fmtPts(p.effectiveBasePrice)})</option>`
+              )
+              .join('') +
+            '</optgroup>';
+        }
+        presentSel.innerHTML = optHtml;
+        if (prevVal && (mainAvail.some((p) => p.id === prevVal) || unsoldAvail.some((p) => p.id === prevVal))) {
+          presentSel.value = prevVal;
+        }
+      }
+
+      // Management Teams List
+      const teamsListEl = document.getElementById('auc-mgmt-teams-list');
+      if (teamsListEl) {
+        teamsListEl.innerHTML =
+          teams.length === 0
+            ? '<div class="auc-muted-empty">No franchises created yet. Use the form above to build teams and assign Owner Passwords.</div>'
+            : teams
+                .map(
+                  (t) => `
               <div class="auc-mgmt-team-row">
                 <div class="auc-mgmt-team-main">
                   ${
@@ -2425,8 +3048,9 @@
                   <button type="button" class="auc-btn-danger-sm" style="padding:4px 8px; font-size:11px;" data-auc-action="delete-team" data-team-id="${escapeHtml(t.id)}">Del</button>
                 </div>
               </div>`
-              )
-              .join('');
+                )
+                .join('');
+      }
     }
     renderTeamEditPreAddedList();
 
@@ -3660,26 +4284,64 @@
       if (btn) copyFinalRostersText();
     });
 
-    // Manual Presentation Mode & Present Selected Player Controls
-    document.getElementById('mgmt-manual-mode-toggle')?.addEventListener('change', async (e) => {
-      if (!currentAuction) return;
-      const enabled = Boolean(e.target.checked);
-      try {
-        await apiPostAuction({
-          action: 'control-auction',
-          auctionId: currentAuction.id,
-          command: 'SET_MANUAL_MODE',
-          manualPresentation: enabled
+    // Click-to-zoom Full Portrait Lightbox & Present Selected Player Controls
+    const closePhotoLightbox = () => {
+      const lb = document.getElementById('auc-photo-lightbox');
+      if (lb) lb.classList.remove('show');
+    };
+    const openPhotoLightbox = (src, title) => {
+      if (!src) return;
+      let lb = document.getElementById('auc-photo-lightbox');
+      if (!lb) {
+        lb = document.createElement('div');
+        lb.id = 'auc-photo-lightbox';
+        lb.className = 'auc-photo-lightbox';
+        lb.setAttribute('role', 'dialog');
+        lb.setAttribute('aria-modal', 'true');
+        lb.setAttribute('aria-label', 'Full Player Photo');
+        const card = document.createElement('div');
+        card.className = 'auc-photo-lightbox-card';
+        const img = document.createElement('img');
+        img.className = 'auc-photo-lightbox-img';
+        const bar = document.createElement('div');
+        bar.className = 'auc-photo-lightbox-bar';
+        const titleEl = document.createElement('span');
+        titleEl.className = 'auc-photo-lightbox-title';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'auc-btn-ghost';
+        closeBtn.textContent = 'Close';
+        closeBtn.addEventListener('click', closePhotoLightbox);
+        bar.appendChild(titleEl);
+        bar.appendChild(closeBtn);
+        card.appendChild(img);
+        card.appendChild(bar);
+        lb.appendChild(card);
+        lb.addEventListener('click', (ev) => {
+          if (ev.target === lb) closePhotoLightbox();
         });
-        renderAll();
-        showToast(
-          enabled ? 'Manual Presentation Mode enabled.' : 'Auto Progression Mode enabled.',
-          'success'
-        );
-      } catch (err) {
-        e.target.checked = !enabled;
-        showToast(err.message, 'error');
+        document.body.appendChild(lb);
       }
+      const imgEl = lb.querySelector('.auc-photo-lightbox-img');
+      const titleEl = lb.querySelector('.auc-photo-lightbox-title');
+      if (imgEl) {
+        imgEl.src = src;
+        imgEl.alt = title || 'Player Portrait';
+      }
+      if (titleEl) {
+        titleEl.textContent = title || 'Player Portrait';
+      }
+      lb.classList.add('show');
+    };
+    document.getElementById('auc-cur-photo-img')?.addEventListener('click', () => {
+      const imgEl = document.getElementById('auc-cur-photo-img');
+      const src = imgEl?.getAttribute('src') || '';
+      if (src) {
+        openPhotoLightbox(src, imgEl.dataset.playerName || imgEl.alt || 'Player Portrait');
+      }
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closePhotoLightbox();
     });
 
     document.getElementById('btn-mgmt-present-selected')?.addEventListener('click', async () => {
@@ -4536,26 +5198,27 @@
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
+      if (currentAuction?.id) connectRealtimeSocket(currentAuction.id);
       refreshAuctionState(true);
     }
+    scheduleNextPoll();
   });
 
   window.addEventListener('focus', () => {
     if (!document.hidden) {
+      if (currentAuction?.id && !rtConnected) connectRealtimeSocket(currentAuction.id);
       refreshAuctionState(true);
+      scheduleNextPoll();
     }
   });
 
   window.addEventListener('online', () => {
+    if (currentAuction?.id) connectRealtimeSocket(currentAuction.id);
     refreshAuctionState(true);
+    scheduleNextPoll();
   });
 
-  if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => {
-    if (!document.hidden) {
-      refreshAuctionState(true);
-    }
-  }, 1500);
+  scheduleNextPoll();
 
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = setInterval(updateCountdownDisplay, 250);

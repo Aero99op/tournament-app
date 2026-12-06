@@ -17,7 +17,7 @@ export const CPL_PRESET_CONFIG = {
   lotDurationSec: 60,
   bidIncrementResetSec: 60,
   timerResetMode: 'full_lot',
-  manualPresentation: false,
+  manualPresentation: true,
   bidSlabs: [
     { upTo: 10000, increment: 500, label: 'Base & Opening Tier' },
     { upTo: 30000, increment: 1000, label: 'Mid & Competitive Tier' },
@@ -151,7 +151,7 @@ export function normalizeConfig(raw = {}) {
     lotDurationSec,
     bidIncrementResetSec: lotDurationSec,
     timerResetMode: 'full_lot',
-    manualPresentation: Boolean(raw.manualPresentation),
+    manualPresentation: true,
     bidSlabs,
     branding: normalizeBranding(raw.branding || {})
   };
@@ -406,10 +406,6 @@ export function presentNextPlayer(auction, nowMs = Date.now()) {
 
 export function advanceAfterLot(auction, nowMs = Date.now()) {
   const config = normalizeConfig(auction.config);
-  if (!config.manualPresentation) {
-    return presentNextPlayer(auction, nowMs);
-  }
-
   const players = Array.isArray(auction.players) ? auction.players : [];
   const teams = Array.isArray(auction.teams) ? auction.teams : [];
   const live = auction.live_state || createDefaultLiveState();
@@ -520,7 +516,7 @@ export function settleCurrentLot(auction, nowMs = Date.now()) {
 
   if ((live.phase !== 'BIDDING' && live.phase !== 'PAUSED') || !live.currentPlayerId) return auction;
   const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
-  if (!currentPlayer) return presentNextPlayer(auction, nowMs);
+  if (!currentPlayer) return advanceAfterLot(auction, nowMs);
 
   if (!live.highestTeamId) {
     return markCurrentPlayerUnsold(auction, nowMs);
@@ -655,26 +651,81 @@ export function sanitizePlayerPhoto(raw) {
   return { ok: true, value: trimmed };
 }
 
-export function sanitizeAuctionForClient(auction, authContext = { role: 'audience', claimedTeamId: null }) {
+export function fastMediaHash(str) {
+  if (!str || typeof str !== 'string') return '';
+  let h = 2166136261;
+  const len = str.length;
+  const step = Math.max(1, Math.floor(len / 96));
+  for (let i = 0; i < len; i += step) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= str.charCodeAt(len - 1);
+  h = Math.imul(h, 16777619);
+  return `${len.toString(36)}_${(h >>> 0).toString(36)}`;
+}
+
+export function computeAuctionVersions(auction) {
+  const config = normalizeConfig(auction?.config);
+  const players = Array.isArray(auction?.players) ? auction.players : [];
+  const teams = Array.isArray(auction?.teams) ? auction.teams : [];
+  const poolSig =
+    players
+      .map(
+        (p) =>
+          `${p.id}:${p.status}:${p.soldToTeamId || ''}:${p.soldPrice || 0}:${p.name || ''}:${p.customBasePrice ?? ''}`
+      )
+      .join('|') +
+    '||' +
+    teams.map((t) => `${t.id}:${t.name}:${t.tag || ''}:${(t.preAddedPlayers || []).length}`).join('|');
+  const mediaSig =
+    fastMediaHash(config.branding?.cplLogoUrl) +
+    '||' +
+    teams.map((t) => `${t.id}:${fastMediaHash(t.logoUrl)}`).join('|') +
+    '||' +
+    players.map((p) => `${p.id}:${fastMediaHash(p.photoUrl)}`).join('|');
+  return {
+    poolVersion: fastMediaHash(poolSig) || '0',
+    mediaVersion: fastMediaHash(mediaSig) || '0'
+  };
+}
+
+export function sanitizeAuctionForClient(auction, authContext = { role: 'audience', claimedTeamId: null }, options = {}) {
   const config = normalizeConfig(auction.config);
   const players = Array.isArray(auction.players) ? auction.players : [];
   const teams = Array.isArray(auction.teams) ? auction.teams : [];
   const live = auction.live_state || createDefaultLiveState();
+  const includeMedia = options?.includeMedia !== false;
+  const cachedCurPhotoHash = typeof options?.curPhotoHash === 'string' ? options.curPhotoHash : '';
+  const { poolVersion, mediaVersion } = computeAuctionVersions(auction);
 
-  const currentPlayer = players.find((p) => p.id === live.currentPlayerId) || null;
-  const stepInfo = getBidStepInfo(live, currentPlayer, config);
+  const rawCurrentPlayer = players.find((p) => p.id === live.currentPlayerId) || null;
+  const stepInfo = getBidStepInfo(live, rawCurrentPlayer, config);
 
   const safeTeams = teams.map((t) => {
     const metrics = computeTeamMetrics(t, players, config, live.roundType);
     const activeSkills = metrics.roster.map((p) => p.activeSkill).filter(Boolean);
     const hasDuplicateSkill = activeSkills.length !== new Set(activeSkills.map((s) => s.toLowerCase())).size;
+    const rawLogo = typeof t.logoUrl === 'string' ? t.logoUrl : '';
+    const logoHash = fastMediaHash(rawLogo);
+    const safeRoster = metrics.roster.map((rp) => {
+      const rpPhoto = typeof rp?.photoUrl === 'string' ? rp.photoUrl : '';
+      return {
+        ...rp,
+        hasPhoto: Boolean(rpPhoto),
+        photoHash: fastMediaHash(rpPhoto),
+        photoUrl: includeMedia ? rpPhoto : ''
+      };
+    });
 
     return {
       id: t.id,
       name: t.name,
       tag: t.tag || t.name.slice(0, 4).toUpperCase(),
       color: t.color || '#22d3ee',
-      logoUrl: typeof t.logoUrl === 'string' ? t.logoUrl : '',
+      hasLogo: Boolean(rawLogo),
+      logoHash,
+      logoUrl: includeMedia ? rawLogo : '',
       purseTotal: Number(t.purseTotal) || config.purseCap,
       purseRemaining: metrics.purseRemaining,
       rtmCardsRemaining: metrics.rtmCardsRemaining,
@@ -693,7 +744,7 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
       isBidLocked: metrics.isBidLocked,
       maxPermittedBid: metrics.maxPermittedBid,
       hasDuplicateSkill,
-      roster: metrics.roster
+      roster: safeRoster
     };
   });
 
@@ -710,6 +761,8 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
         activeSkill: '',
         loadout: '',
         photoUrl: '',
+        hasPhoto: false,
+        photoHash: '',
         customBasePrice: null,
         previousTeamId: null,
         previousTeamName: '',
@@ -721,12 +774,41 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
         effectiveBasePrice: 0
       };
     }
+    const rawPhoto = typeof p.photoUrl === 'string' ? p.photoUrl : '';
+    const photoHash = fastMediaHash(rawPhoto);
     return {
       ...p,
-      photoUrl: p.photoUrl || '',
+      hasPhoto: Boolean(rawPhoto),
+      photoHash,
+      photoUrl: includeMedia ? rawPhoto : '',
       effectiveBasePrice: getEffectivePlayerBasePrice(p, config, live.roundType)
     };
   });
+
+  let safeCurrentPlayer = null;
+  if (rawCurrentPlayer) {
+    const rawCurPhoto = typeof rawCurrentPlayer.photoUrl === 'string' ? rawCurrentPlayer.photoUrl : '';
+    const curPhotoHash = fastMediaHash(rawCurPhoto);
+    const needInlineCurPhoto = includeMedia || (Boolean(rawCurPhoto) && curPhotoHash !== cachedCurPhotoHash);
+    safeCurrentPlayer = {
+      ...rawCurrentPlayer,
+      hasPhoto: Boolean(rawCurPhoto),
+      photoHash: curPhotoHash,
+      photoUrl: needInlineCurPhoto ? rawCurPhoto : '',
+      effectiveBasePrice: getEffectivePlayerBasePrice(rawCurrentPlayer, config, live.roundType)
+    };
+  }
+
+  const cplLogoRaw = typeof config.branding?.cplLogoUrl === 'string' ? config.branding.cplLogoUrl : '';
+  const safeConfig = {
+    ...config,
+    branding: {
+      ...config.branding,
+      hasCplLogo: Boolean(cplLogoRaw),
+      cplLogoHash: fastMediaHash(cplLogoRaw),
+      cplLogoUrl: includeMedia ? cplLogoRaw : ''
+    }
+  };
 
   const safeChat = Array.isArray(live.chatMessages)
     ? live.chatMessages
@@ -750,9 +832,12 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
     status: auction.status,
     updatedAt: auction.updated_at,
     serverNow: Date.now(),
+    poolVersion,
+    mediaVersion,
+    mediaStripped: !includeMedia,
     viewerRole: authContext.role || 'audience',
     claimedTeamId: authContext.claimedTeamId || null,
-    config,
+    config: safeConfig,
     teams: safeTeams,
     players: safePlayers,
     liveState: {
@@ -763,6 +848,107 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
       nextBidTierLabel: stepInfo.tierLabel || '',
       isOpeningBid: stepInfo.isOpeningBid
     },
-    currentPlayer
+    currentPlayer: safeCurrentPlayer
+  };
+}
+
+export function buildRealtimeBroadcastPayload(auction, eventType = 'state') {
+  const config = normalizeConfig(auction.config);
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const teams = Array.isArray(auction.teams) ? auction.teams : [];
+  const live = auction.live_state || createDefaultLiveState();
+  const { poolVersion, mediaVersion } = computeAuctionVersions(auction);
+  const rawCurPlayer = players.find((p) => p.id === live.currentPlayerId) || null;
+  const stepInfo = getBidStepInfo(live, rawCurPlayer, config);
+
+  const safeCurPlayer = rawCurPlayer
+    ? {
+        id: rawCurPlayer.id,
+        status: rawCurPlayer.status,
+        orderIndex: rawCurPlayer.orderIndex,
+        name: rawCurPlayer.name || '',
+        uid: rawCurPlayer.uid || '',
+        role: rawCurPlayer.role || '',
+        activeSkill: rawCurPlayer.activeSkill || '',
+        loadout: rawCurPlayer.loadout || '',
+        customBasePrice: rawCurPlayer.customBasePrice ?? null,
+        previousTeamId: rawCurPlayer.previousTeamId || null,
+        previousTeamName: rawCurPlayer.previousTeamName || '',
+        previousPrice: Number(rawCurPlayer.previousPrice) || 0,
+        soldToTeamId: rawCurPlayer.soldToTeamId || null,
+        soldToTeamName: rawCurPlayer.soldToTeamName || '',
+        soldPrice: Number(rawCurPlayer.soldPrice) || 0,
+        viaRtm: Boolean(rawCurPlayer.viaRtm),
+        photoUrl: '',
+        hasPhoto: Boolean(rawCurPlayer.photoUrl),
+        photoHash: fastMediaHash(rawCurPlayer.photoUrl),
+        effectiveBasePrice: getEffectivePlayerBasePrice(rawCurPlayer, config, live.roundType)
+      }
+    : null;
+
+  const compactTeams = teams.map((t) => {
+    const metrics = computeTeamMetrics(t, players, config, live.roundType);
+    const activeSkills = metrics.roster.map((p) => p.activeSkill).filter(Boolean);
+    const hasDuplicateSkill = activeSkills.length !== new Set(activeSkills.map((s) => s.toLowerCase())).size;
+    return {
+      id: t.id,
+      name: t.name,
+      tag: t.tag || t.name.slice(0, 4).toUpperCase(),
+      color: t.color || '#22d3ee',
+      hasLogo: Boolean(t.logoUrl),
+      logoHash: fastMediaHash(t.logoUrl),
+      purseTotal: Number(t.purseTotal) || config.purseCap,
+      purseRemaining: metrics.purseRemaining,
+      rtmCardsRemaining: metrics.rtmCardsRemaining,
+      rtmUsed: Number(t.rtmUsed) || 0,
+      allowedBuys: metrics.allowedBuys,
+      preAddedCount: metrics.preAddedCount,
+      preFilledSlots: metrics.preFilledSlots,
+      soldCount: metrics.soldCount,
+      filledSlots: metrics.filledSlots,
+      openSlots: metrics.openSlots,
+      retainedCount: metrics.retainedCount,
+      reserveSlots: metrics.reserveSlots,
+      reserveHeld: metrics.reserveHeld,
+      isBidLocked: metrics.isBidLocked,
+      maxPermittedBid: metrics.maxPermittedBid,
+      hasDuplicateSkill
+    };
+  });
+
+  const safeChat = Array.isArray(live.chatMessages)
+    ? live.chatMessages
+        .filter((m) => m && typeof m.text === 'string' && m.text.trim())
+        .slice(-30)
+        .map((m) => ({
+          id: String(m.id || ''),
+          displayName: String(m.displayName || 'Visitor'),
+          role: m.role === 'management' ? 'management' : m.role === 'owner' ? 'owner' : 'audience',
+          teamName: String(m.teamName || ''),
+          teamTag: String(m.teamTag || ''),
+          teamColor: /^#[0-9a-fA-F]{6}$/.test(String(m.teamColor || '')) ? String(m.teamColor) : '#22d3ee',
+          text: String(m.text),
+          at: m.at || ''
+        }))
+    : [];
+
+  return {
+    v: auction.updated_at || new Date().toISOString(),
+    serverNow: Date.now(),
+    eventType,
+    status: auction.status,
+    title: auction.title,
+    poolVersion,
+    mediaVersion,
+    liveState: {
+      ...live,
+      chatMessages: safeChat,
+      nextBidAmount: stepInfo.nextBidAmount,
+      nextBidIncrement: stepInfo.increment,
+      nextBidTierLabel: stepInfo.tierLabel || '',
+      isOpeningBid: stepInfo.isOpeningBid
+    },
+    currentPlayer: safeCurPlayer,
+    teams: compactTeams
   };
 }
