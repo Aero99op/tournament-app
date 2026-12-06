@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Live spectator broadcast for Vortex Mega Auction — real-time bidding table, team purses, rosters, upcoming deck, and voice room.">
   <title>Vortex Mega Auction — Live Audience Broadcast</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,7 +24,7 @@
         <img id="auc-brand-logo-img" class="auc-brand-logo-img" src="" alt="CPL Official Logo" style="display:none;">
         <svg id="auc-brand-crest-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
       </div>
-      <div>
+      <div class="auc-brand-copy">
         <div class="auc-brand-title" id="auc-header-title">VORTEX MEGA AUCTION</div>
         <div class="auc-brand-sub">Live Audience Broadcast &bull; Spectator Feed</div>
       </div>
@@ -34,12 +35,13 @@
         <option value="">Loading Auctions...</option>
       </select>
       <span class="auc-status-pill setup" id="auc-status-pill">SETUP</span>
-      <button type="button" class="auc-btn-ghost" id="btn-copy-auc-link" data-link-target="audience" title="Copy Audience Broadcast Link">Share Live Stream</button>
+      <button type="button" class="auc-btn-ghost" id="btn-copy-auc-link" data-link-target="audience" title="Copy Audience Broadcast Link">Share<span class="auc-hide-sm"> Live Stream</span></button>
     </div>
 
     <div class="auc-header-right">
       <button type="button" class="auc-btn-ghost" id="btn-header-voice-jump" title="Open Live Voice Chat">Voice (<span id="hdr-voice-count">0</span>)</button>
       <button type="button" class="auc-btn-ghost" id="btn-toggle-sound" aria-pressed="true" title="Toggle Broadcast Sound Effects">Sound: ON</button>
+      <button type="button" class="auc-btn-ghost auc-focus-toggle" id="btn-audience-theater" aria-pressed="false" title="Toggle Wide Broadcast Focus View">Focus</button>
       <div class="auc-role-badge audience" id="auc-role-badge">AUDIENCE</div>
     </div>
   </header>
@@ -70,107 +72,130 @@
 
     <!-- ACTIVE AUDIENCE WORKSPACE -->
     <div id="auc-live-workspace" style="display:none;">
-      <section class="auc-stage-grid">
-        <!-- ROUND TABLE BIDDING ARENA -->
-        <div class="auc-table-card">
-          <div class="auc-table-topbar">
-            <div class="auc-round-badges">
-              <span class="auc-pill-info" id="auc-round-type-pill">MAIN POOL</span>
-              <span class="auc-pill-muted" id="auc-queue-counter">0 Queued &bull; 0 Unsold</span>
-              <span class="auc-sync-pill" id="auc-sync-pill" title="Auto-synced live across Visitor, Owner & Management">LIVE SYNC</span>
-            </div>
-            <div class="auc-timer-box" id="auc-timer-box">
-              <span class="auc-timer-label">LOT TIMER</span>
-              <strong class="auc-timer-val" id="auc-timer-seconds">--s</strong>
-            </div>
-          </div>
-          <div class="auc-timer-track">
-            <div class="auc-timer-fill" id="auc-timer-bar" style="width:0%;"></div>
-          </div>
+      <nav class="auc-aud-bar" id="auc-aud-stats-bar" aria-label="Broadcast summary and sections">
+        <div class="auc-aud-kpis">
+          <div class="auc-aud-kpi"><span>SOLD</span><strong id="aud-stat-sold">0 / 0</strong></div>
+          <div class="auc-aud-kpi"><span>REMAINING</span><strong id="aud-stat-remaining">0</strong></div>
+          <div class="auc-aud-kpi"><span>TOP SALE</span><strong id="aud-stat-top-buy">—</strong></div>
+          <div class="auc-aud-kpi"><span>PURSE SPENT</span><strong id="aud-stat-spent">0 PTS</strong></div>
+        </div>
+        <div class="auc-aud-nav" id="auc-aud-nav">
+          <button type="button" class="auc-aud-nav-btn active" data-aud-jump="aud-sec-stage">Live Floor</button>
+          <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-teams">Franchises</button>
+          <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-pool">Player Pool</button>
+          <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-voice">Voice &amp; Rules</button>
+        </div>
+      </nav>
 
-          <div class="auc-round-table-stage" id="auc-round-table-stage">
-            <div class="auc-floating-reactions" id="auc-floating-reactions" aria-hidden="true"></div>
-
-            <div class="auc-gavel-overlay" id="auc-gavel-overlay" aria-live="polite">
-              <div class="auc-gavel-card" id="auc-gavel-card">
-                <span class="auc-gavel-badge" id="auc-gavel-badge">HAMMER SOLD</span>
-                <h2 id="auc-gavel-title">Player Name</h2>
-                <p id="auc-gavel-sub">Sold to Franchise for 10,000 PTS</p>
+      <section class="auc-stage-grid" id="aud-sec-stage">
+        <div class="auc-stage-primary-col">
+          <!-- ROUND TABLE BIDDING ARENA -->
+          <div class="auc-table-card">
+            <div class="auc-table-topbar">
+              <div class="auc-round-badges">
+                <span class="auc-pill-info" id="auc-round-type-pill">MAIN POOL</span>
+                <span class="auc-pill-muted" id="auc-queue-counter">0 Queued &bull; 0 Unsold</span>
+                <span class="auc-sync-pill" id="auc-sync-pill" title="Auto-synced live across Visitor, Owner & Management">LIVE SYNC</span>
+              </div>
+              <div class="auc-timer-box" id="auc-timer-box">
+                <span class="auc-timer-label">LOT TIMER</span>
+                <strong class="auc-timer-val" id="auc-timer-seconds">--s</strong>
               </div>
             </div>
+            <div class="auc-timer-track">
+              <div class="auc-timer-fill" id="auc-timer-bar" style="width:0%;"></div>
+            </div>
 
-            <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
+            <div class="auc-round-table-stage" id="auc-round-table-stage">
+              <div class="auc-floating-reactions" id="auc-floating-reactions" aria-hidden="true"></div>
 
-            <div class="auc-center-pedestal" id="auc-center-pedestal">
-              <div class="auc-table-felt-rim">
-                <div class="auc-spotlight" id="auc-player-spotlight">
-                  <div class="auc-stage-watermark" id="auc-stage-watermark" aria-hidden="true">
-                    <img id="auc-stage-watermark-img" src="" alt="" style="display:none;">
-                  </div>
-                  <div class="auc-spotlight-idle" id="auc-spotlight-idle">
-                    <div class="auc-pedestal-emblem" id="auc-pedestal-emblem">
-                      <img id="auc-pedestal-logo-img" class="auc-pedestal-logo-img" src="" alt="" style="display:none;">
-                      <span id="auc-pedestal-emblem-text">AUCTION TABLE</span>
+              <div class="auc-gavel-overlay" id="auc-gavel-overlay" aria-live="polite">
+                <div class="auc-gavel-card" id="auc-gavel-card">
+                  <span class="auc-gavel-badge" id="auc-gavel-badge">HAMMER SOLD</span>
+                  <h2 id="auc-gavel-title">Player Name</h2>
+                  <p id="auc-gavel-sub">Sold to Franchise for 10,000 PTS</p>
+                </div>
+              </div>
+
+              <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
+
+              <div class="auc-center-pedestal" id="auc-center-pedestal">
+                <div class="auc-table-felt-rim">
+                  <div class="auc-spotlight" id="auc-player-spotlight">
+                    <div class="auc-stage-watermark" id="auc-stage-watermark" aria-hidden="true">
+                      <img id="auc-stage-watermark-img" src="" alt="" style="display:none;">
                     </div>
-                    <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
-                    <p id="auc-idle-sub">Organizers have not presented the next player yet.</p>
-                  </div>
+                    <div class="auc-spotlight-idle" id="auc-spotlight-idle">
+                      <div class="auc-pedestal-emblem" id="auc-pedestal-emblem">
+                        <img id="auc-pedestal-logo-img" class="auc-pedestal-logo-img" src="" alt="" style="display:none;">
+                        <span id="auc-pedestal-emblem-text">AUCTION TABLE</span>
+                      </div>
+                      <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
+                      <p id="auc-idle-sub">Organizers have not presented the next player yet.</p>
+                    </div>
 
-                  <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
-                    <div class="auc-trump-layout">
-                      <article class="auc-trump-card tier-base" id="auc-trump-card">
-                        <div class="tc-trump-top">
-                          <span class="tc-lot-badge" id="auc-cur-lot-badge">LOT #01</span>
-                          <div class="tc-top-badges">
-                            <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
-                            <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM</span>
+                    <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
+                      <div class="auc-trump-layout">
+                        <article class="auc-trump-card tier-base" id="auc-trump-card">
+                          <div class="tc-trump-top">
+                            <span class="tc-lot-badge" id="auc-cur-lot-badge">LOT #01</span>
+                            <div class="tc-top-badges">
+                              <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
+                              <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM</span>
+                            </div>
                           </div>
-                        </div>
-                        <div class="tc-trump-portrait">
-                          <img id="auc-cur-photo-img" class="tc-trump-photo" src="" alt="Player Portrait" style="display:none;">
-                          <div class="auc-player-avatar tc-trump-monogram" id="auc-cur-avatar">P</div>
-                          <div class="tc-portrait-scrim"></div>
-                          <div class="tc-trump-nameplate">
-                            <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
-                            <div class="tc-trump-uid">UID: <strong id="auc-cur-uid">-</strong></div>
+                          <div class="tc-trump-portrait">
+                            <img id="auc-cur-photo-img" class="tc-trump-photo" src="" alt="Player Portrait" style="display:none;">
+                            <div class="auc-player-avatar tc-trump-monogram" id="auc-cur-avatar">P</div>
+                            <div class="tc-portrait-scrim"></div>
+                            <div class="tc-trump-nameplate">
+                              <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
+                              <div class="tc-trump-uid">UID: <strong id="auc-cur-uid">-</strong></div>
+                            </div>
                           </div>
-                        </div>
-                        <div class="tc-trump-stats">
-                          <div class="tc-stat-cell">
-                            <span>ACTIVE SKILL</span>
-                            <strong id="auc-cur-skill">-</strong>
+                          <div class="tc-trump-stats">
+                            <div class="tc-stat-cell">
+                              <span>ACTIVE SKILL</span>
+                              <strong id="auc-cur-skill">-</strong>
+                            </div>
+                            <div class="tc-stat-cell">
+                              <span>LOADOUT</span>
+                              <strong id="auc-cur-loadout">-</strong>
+                            </div>
+                            <div class="tc-stat-cell">
+                              <span>BASE PRICE</span>
+                              <strong id="auc-cur-card-base">2,000</strong>
+                            </div>
+                            <div class="tc-stat-cell">
+                              <span>PREV FRANCHISE</span>
+                              <strong id="auc-cur-prev-stat">Fresh</strong>
+                            </div>
                           </div>
-                          <div class="tc-stat-cell">
-                            <span>LOADOUT</span>
-                            <strong id="auc-cur-loadout">-</strong>
-                          </div>
-                          <div class="tc-stat-cell">
-                            <span>BASE PRICE</span>
-                            <strong id="auc-cur-card-base">2,000</strong>
-                          </div>
-                          <div class="tc-stat-cell">
-                            <span>PREV FRANCHISE</span>
-                            <strong id="auc-cur-prev-stat">Fresh</strong>
-                          </div>
-                        </div>
-                      </article>
+                        </article>
 
-                      <div class="auc-trump-telemetry-col">
-                        <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
-                        <div class="auc-bid-telemetry">
-                          <div class="auc-telemetry-box">
-                            <span class="t-label">BASE PRICE</span>
-                            <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
-                          </div>
-                          <div class="auc-telemetry-box highlight" id="auc-bid-highlight-box">
-                            <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
-                            <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
-                            <span class="t-sub" id="auc-cur-leader">No bids yet</span>
-                          </div>
-                          <div class="auc-telemetry-box">
-                            <span class="t-label">NEXT VALID BID</span>
-                            <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
-                            <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+                        <div class="auc-trump-telemetry-col">
+                          <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
+                          <div class="auc-bid-telemetry">
+                            <div class="auc-telemetry-box highlight aud-bid-hero" id="auc-bid-highlight-box">
+                              <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
+                              <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
+                              <div class="auc-leader-row">
+                                <img id="auc-cur-leader-logo" class="auc-leader-logo" src="" alt="" style="display:none;">
+                                <span class="auc-leader-dot" id="auc-cur-leader-dot" style="display:none;"></span>
+                                <span class="t-sub" id="auc-cur-leader">No bids yet</span>
+                              </div>
+                            </div>
+                            <div class="auc-telemetry-subrow">
+                              <div class="auc-telemetry-box">
+                                <span class="t-label">BASE PRICE</span>
+                                <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
+                              </div>
+                              <div class="auc-telemetry-box">
+                                <span class="t-label">NEXT VALID BID</span>
+                                <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
+                                <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+                              </div>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -178,41 +203,63 @@
                   </div>
                 </div>
               </div>
+
+              <div class="auc-table-seats auc-seats-right" id="auc-table-seats-right"></div>
             </div>
 
-            <div class="auc-table-seats auc-seats-right" id="auc-table-seats-right"></div>
-          </div>
+            <div class="auc-reactions-bar" id="auc-reactions-bar">
+              <span class="auc-react-label">LIVE CROWD REACTIONS</span>
+              <div class="auc-react-buttons">
+                <button type="button" class="auc-react-btn" data-auc-reaction="🔥" title="Hype"><span>🔥</span> Hype</button>
+                <button type="button" class="auc-react-btn" data-auc-reaction="🔨" title="Hammer"><span>🔨</span> Hammer</button>
+                <button type="button" class="auc-react-btn" data-auc-reaction="💎" title="Steal"><span>💎</span> Steal</button>
+                <button type="button" class="auc-react-btn" data-auc-reaction="👏" title="Respect"><span>👏</span> Clap</button>
+                <button type="button" class="auc-react-btn" data-auc-reaction="⚡" title="Bidding War"><span>⚡</span> Clash</button>
+                <button type="button" class="auc-react-btn" data-auc-reaction="😱" title="Massive Bid"><span>😱</span> Shock</button>
+              </div>
+            </div>
 
-          <div class="auc-reactions-bar" id="auc-reactions-bar">
-            <span class="auc-react-label">LIVE CROWD REACTIONS</span>
-            <div class="auc-react-buttons">
-              <button type="button" class="auc-react-btn" data-auc-reaction="🔥" title="Hype"><span>🔥</span> Hype</button>
-              <button type="button" class="auc-react-btn" data-auc-reaction="🔨" title="Hammer"><span>🔨</span> Hammer</button>
-              <button type="button" class="auc-react-btn" data-auc-reaction="💎" title="Steal"><span>💎</span> Steal</button>
-              <button type="button" class="auc-react-btn" data-auc-reaction="👏" title="Respect"><span>👏</span> Clap</button>
-              <button type="button" class="auc-react-btn" data-auc-reaction="⚡" title="Bidding War"><span>⚡</span> Clash</button>
-              <button type="button" class="auc-react-btn" data-auc-reaction="😱" title="Massive Bid"><span>😱</span> Shock</button>
+            <div class="auc-rtm-banner" id="auc-rtm-banner" style="display:none;">
+              <div class="auc-rtm-head">
+                <span class="auc-rtm-pill" id="auc-rtm-pill">IPL RIGHT TO MATCH (RTM)</span>
+                <strong id="auc-rtm-headline">Previous franchise decision pending</strong>
+              </div>
+              <div class="auc-rtm-stepper" id="auc-rtm-stepper"></div>
+              <div class="auc-rtm-meta" id="auc-rtm-meta"></div>
+              <p class="auc-rtm-desc" id="auc-rtm-desc"></p>
+              <div class="auc-rtm-controls" id="auc-rtm-controls"></div>
+            </div>
+
+            <div class="auc-event-strip" id="auc-last-event-msg" aria-live="polite">
+              Welcome to the Live Audience Broadcast.
             </div>
           </div>
 
-          <div class="auc-rtm-banner" id="auc-rtm-banner" style="display:none;">
-            <div class="auc-rtm-head">
-              <span class="auc-rtm-pill" id="auc-rtm-pill">IPL RIGHT TO MATCH (RTM)</span>
-              <strong id="auc-rtm-headline">Previous franchise decision pending</strong>
+          <div class="auc-aud-floor-extras" id="auc-aud-floor-extras">
+            <div class="auc-panel auc-aud-mini-card">
+              <div class="auc-panel-head">
+                <h3>Up Next on Deck</h3>
+                <span class="auc-pill-muted">NEXT QUEUE</span>
+              </div>
+              <div class="auc-aud-mini-list" id="auc-aud-up-next">
+                <div class="auc-muted-empty">Waiting for player queue...</div>
+              </div>
             </div>
-            <div class="auc-rtm-stepper" id="auc-rtm-stepper"></div>
-            <div class="auc-rtm-meta" id="auc-rtm-meta"></div>
-            <p class="auc-rtm-desc" id="auc-rtm-desc"></p>
-            <div class="auc-rtm-controls" id="auc-rtm-controls"></div>
-          </div>
 
-          <div class="auc-event-strip" id="auc-last-event-msg" aria-live="polite">
-            Welcome to the Live Audience Broadcast.
+            <div class="auc-panel auc-aud-mini-card">
+              <div class="auc-panel-head">
+                <h3>Recent Hammer Results</h3>
+                <span class="auc-pill-muted">LATEST SALES</span>
+              </div>
+              <div class="auc-aud-mini-list" id="auc-aud-recent-sales">
+                <div class="auc-muted-empty">Waiting for the first hammer sale...</div>
+              </div>
+            </div>
           </div>
         </div>
 
         <!-- LIVE BID FEED & RULES -->
-        <aside class="auc-side-column">
+        <aside class="auc-side-column" id="aud-sec-voice">
           <div class="auc-panel">
             <div class="auc-panel-head">
               <h3>Live Bid Feed</h3>
@@ -229,7 +276,7 @@
               <span class="auc-pill-muted" id="auc-voice-count-pill">0 Online</span>
             </div>
             <div class="auc-voice-join-row" id="auc-voice-join-box">
-              <input type="text" class="auc-input" id="input-voice-name" maxlength="28" placeholder="Your Voice Name (e.g. Visitor / Captain)">
+              <input type="text" class="auc-input" id="input-voice-name" maxlength="28" placeholder="Your display name...">
               <button type="button" class="auc-btn-emerald" id="btn-voice-join">Join Voice</button>
             </div>
             <div class="auc-voice-active-controls" id="auc-voice-active-controls" style="display:none;">
@@ -244,29 +291,35 @@
             <div id="auc-voice-audio-sink" style="display:none;"></div>
           </div>
 
-          <div class="auc-panel">
-            <div class="auc-panel-head">
-              <h3>Active Auction Regulations</h3>
-              <span class="auc-pill-muted" id="auc-rules-preset-badge">Custom</span>
-            </div>
+          <details class="auc-panel auc-rules-details" id="auc-aud-rules-details">
+            <summary class="auc-rules-summary-toggle">
+              <div class="auc-rules-summary-title">
+                <h3>Active Auction Regulations</h3>
+                <span class="auc-rules-brief" id="aud-rules-inline-brief">60k Purse &bull; 4 Slots &bull; 2k Base</span>
+              </div>
+              <div class="auc-rules-summary-meta">
+                <span class="auc-pill-muted" id="auc-rules-preset-badge">Custom</span>
+                <span class="auc-rules-chevron" aria-hidden="true">&#9662;</span>
+              </div>
+            </summary>
             <div class="auc-rules-summary" id="auc-rules-summary"></div>
-          </div>
+          </details>
         </aside>
       </section>
 
       <!-- FRANCHISES ROSTER BOARD -->
-      <section class="auc-section">
+      <section class="auc-section" id="aud-sec-teams">
         <div class="auc-section-head">
           <div>
             <h2>Franchise Standings, Purses &amp; Squads</h2>
-            <p>Live remaining purse, mandatory reserve cap, RTM cards, and Part III Active Skill diversity across all franchises.</p>
+            <p>Live franchise purses, squad progress, RTM cards, and signed rosters.</p>
           </div>
         </div>
         <div class="auc-teams-grid" id="auc-teams-grid"></div>
       </section>
 
       <!-- POOL & LEDGER DIRECTORY -->
-      <section class="auc-section">
+      <section class="auc-section" id="aud-sec-pool">
         <div class="auc-section-head">
           <div>
             <h2>Auction Pool &amp; Transaction Ledger</h2>

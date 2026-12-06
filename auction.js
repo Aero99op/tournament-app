@@ -1398,6 +1398,9 @@
           .join('');
       }
     }
+    if (selector && PORTAL_MODE === 'audience') {
+      selector.classList.toggle('is-single-room', auctionSummaries.length <= 1);
+    }
 
     if (lockRoomSel && document.activeElement !== lockRoomSel) {
       lockRoomSel.innerHTML =
@@ -1944,6 +1947,26 @@
       setElText('auc-cur-leader', live.highestTeamId
         ? `Leading: ${live.highestTeamName}`
         : 'Waiting for opening bid');
+      const leaderLogoEl = document.getElementById('auc-cur-leader-logo');
+      const leaderDotEl = document.getElementById('auc-cur-leader-dot');
+      if (leaderLogoEl && leaderDotEl) {
+        const leaderTeam = live.highestTeamId ? teams.find((t) => t.id === live.highestTeamId) : null;
+        if (leaderTeam && typeof leaderTeam.logoUrl === 'string' && leaderTeam.logoUrl.startsWith('data:image/')) {
+          leaderLogoEl.src = leaderTeam.logoUrl;
+          leaderLogoEl.alt = `${leaderTeam.name} logo`;
+          leaderLogoEl.style.display = 'block';
+          leaderDotEl.style.display = 'none';
+        } else if (leaderTeam) {
+          leaderLogoEl.removeAttribute('src');
+          leaderLogoEl.style.display = 'none';
+          leaderDotEl.style.background = leaderTeam.color || '#22d3ee';
+          leaderDotEl.style.display = 'inline-block';
+        } else {
+          leaderLogoEl.removeAttribute('src');
+          leaderLogoEl.style.display = 'none';
+          leaderDotEl.style.display = 'none';
+        }
+      }
       setElText('auc-cur-next-bid', fmtPts(live.nextBidAmount));
       setElText('auc-cur-slab-note', live.isOpeningBid
         ? 'Opening at Base Price'
@@ -2436,6 +2459,11 @@
             ? preRetainRow + signedHtml
             : '<div class="auc-muted-empty" style="padding:6px 0;">No players signed yet</div>';
 
+        const tCap = Math.max(1, Number(cfg.purseCap) || Number(t.purseTotal) || 1);
+        const tRem = Math.max(0, Number(t.purseRemaining) || 0);
+        const tPct = Math.max(0, Math.min(100, Math.round((tRem / tCap) * 100)));
+        const tTone = tPct <= 15 ? ' critical' : tPct <= 35 ? ' low' : '';
+
         return `
           <div class="auc-team-card${isClaimed ? ' claimed' : ''}${isLeading ? ' leading' : ''}">
             <div class="auc-tc-head">
@@ -2456,6 +2484,9 @@
                 ${isLeading ? '<span class="auc-role-badge management" style="font-size:9px;">LEADING</span>' : ''}
                 ${PORTAL_MODE === 'owner' && !isClaimed && t.hasOwnerPassword ? `<button type="button" class="auc-btn-ghost" data-auc-action="quick-claim-team" data-team-id="${escapeHtml(t.id)}">Claim</button>` : ''}
               </div>
+            </div>
+            <div class="auc-tc-purse-bar" role="progressbar" aria-label="${escapeHtml(t.name)} remaining purse" aria-valuenow="${tPct}" aria-valuemin="0" aria-valuemax="100" title="${tPct}% of purse remaining">
+              <div class="auc-tc-purse-fill${tTone}" style="width:${tPct}%;"></div>
             </div>
             ${t.hasDuplicateSkill ? '<span class="auc-warn-pill">Part III Notice: Duplicate Active Skill on roster</span>' : ''}
             <div class="auc-tc-stats">
@@ -2671,6 +2702,124 @@
     };
   }
 
+  function renderAudienceEnhancements() {
+    if (PORTAL_MODE !== 'audience' || !currentAuction) return;
+    const players = currentAuction.players || [];
+    const teams = currentAuction.teams || [];
+    const cfg = currentAuction.config || {};
+    const live = currentAuction.liveState || {};
+
+    const soldPlayers = players.filter((p) => p.status === 'SOLD' || p.status === 'RETAINED');
+    const remCount = players.filter(
+      (p) => p.status === 'POOL' || p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE' || p.status === 'ON_BLOCK'
+    ).length;
+    const totalSpent = soldPlayers.reduce((sum, p) => sum + (Number(p.soldPrice) || 0), 0);
+    const sortedByPrice = [...soldPlayers].sort((a, b) => (Number(b.soldPrice) || 0) - (Number(a.soldPrice) || 0));
+    const topSale = sortedByPrice[0] || null;
+
+    setElText('aud-stat-sold', `${soldPlayers.length} / ${players.length}`);
+    setElText('aud-stat-remaining', String(remCount));
+    setElText(
+      'aud-stat-top-buy',
+      topSale && Number(topSale.soldPrice) > 0 ? `${topSale.name} (${fmtPts(topSale.soldPrice)})` : '—'
+    );
+    setElText('aud-stat-spent', fmtPts(totalSpent));
+
+    const purseK = Math.round((Number(cfg.purseCap) || 60000) / 1000);
+    setElText(
+      'aud-rules-inline-brief',
+      `${purseK}k Purse • ${cfg.squadSize || 4} Slots • ${Number(cfg.stdBasePrice || 2000).toLocaleString()} Base`
+    );
+
+    const teamMap = new Map(teams.map((t) => [t.id, t]));
+
+    const upNextEl = document.getElementById('auc-aud-up-next');
+    if (upNextEl) {
+      const inUnsold = live.roundType === 'UNSOLD';
+      const upcoming = players
+        .filter((p) => {
+          if (p.id === live.currentPlayerId) return false;
+          return inUnsold ? p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE' : p.status === 'POOL';
+        })
+        .slice(0, 3);
+
+      if (upcoming.length === 0) {
+        upNextEl.innerHTML = '<div class="auc-muted-empty" style="padding:10px 4px;">No upcoming players queued.</div>';
+      } else {
+        upNextEl.innerHTML = upcoming
+          .map((p, idx) => {
+            const lotNum = Number.isFinite(Number(p.orderIndex)) ? Number(p.orderIndex) + 1 : idx + 1;
+            const prevTeam = p.previousTeamId ? teamMap.get(p.previousTeamId) : null;
+            const hasRtm = Boolean(prevTeam && prevTeam.rtmCardsRemaining > 0);
+            return `
+              <div class="auc-aud-mini-row">
+                <div class="auc-aud-mini-main">
+                  <span class="auc-aud-mini-lot">#${String(lotNum).padStart(2, '0')}</span>
+                  <div class="auc-aud-mini-text">
+                    <strong>${escapeHtml(p.name)}</strong>
+                    <span class="auc-aud-mini-sub">${escapeHtml(p.role || 'FLEX')}${p.activeSkill ? ' • ' + escapeHtml(p.activeSkill) : ''}</span>
+                  </div>
+                </div>
+                <div class="auc-aud-mini-meta">
+                  ${hasRtm ? '<span class="auc-tag-rtm" style="font-size:9px;">RTM</span>' : ''}
+                  <span class="auc-aud-mini-price">${fmtPts(p.effectiveBasePrice)}</span>
+                </div>
+              </div>`;
+          })
+          .join('');
+      }
+    }
+
+    const recentEl = document.getElementById('auc-aud-recent-sales');
+    if (recentEl) {
+      const recent = [...soldPlayers]
+        .sort(
+          (a, b) =>
+            (new Date(b.soldAt || 0).getTime() || 0) - (new Date(a.soldAt || 0).getTime() || 0) ||
+            (Number(b.orderIndex) || 0) - (Number(a.orderIndex) || 0)
+        )
+        .slice(0, 3);
+
+      if (recent.length === 0) {
+        recentEl.innerHTML = '<div class="auc-muted-empty" style="padding:10px 4px;">Waiting for the first hammer sale...</div>';
+      } else {
+        recentEl.innerHTML = recent
+          .map((p) => {
+            const buyerTeam = p.soldToTeamId ? teamMap.get(p.soldToTeamId) : null;
+            const buyerName = p.soldToTeamName || buyerTeam?.name || 'Franchise';
+            const buyerLogo = buyerTeam && typeof buyerTeam.logoUrl === 'string' && buyerTeam.logoUrl.startsWith('data:image/')
+              ? buyerTeam.logoUrl
+              : '';
+            const badge =
+              p.status === 'RETAINED'
+                ? '<span class="auc-pill-info" style="font-size:9px;">RETAIN</span>'
+                : p.viaRtm
+                ? '<span class="auc-tag-rtm" style="font-size:9px;">RTM</span>'
+                : '';
+            return `
+              <div class="auc-aud-mini-row">
+                <div class="auc-aud-mini-main">
+                  ${
+                    buyerLogo
+                      ? `<img class="auc-feed-team-logo" src="${escapeHtml(buyerLogo)}" alt="">`
+                      : `<span class="auc-leader-dot" style="background:${escapeHtml(buyerTeam?.color || '#22d3ee')};"></span>`
+                  }
+                  <div class="auc-aud-mini-text">
+                    <strong>${escapeHtml(p.name)}</strong>
+                    <span class="auc-aud-mini-sub">→ ${escapeHtml(buyerName)}</span>
+                  </div>
+                </div>
+                <div class="auc-aud-mini-meta">
+                  ${badge}
+                  <span class="auc-aud-mini-price">${fmtPts(p.soldPrice)}</span>
+                </div>
+              </div>`;
+          })
+          .join('');
+      }
+    }
+  }
+
   function renderAll() {
     const brandingTab = document.getElementById('tab-mgmt-branding');
     if (PORTAL_MODE === 'management' && brandingTab?.dataset.dirty === '1' && brandingTab?.dataset.auctionId === currentAuction?.id) {
@@ -2684,6 +2833,7 @@
     processBroadcastEffects();
     renderTeamsBoard();
     renderPoolTable();
+    renderAudienceEnhancements();
     renderManagementDock();
     renderVoiceRoomUI();
   }
@@ -3825,6 +3975,28 @@
         showToast('Participant removed from voice room.', 'info');
       } catch (err) {
         showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('auc-aud-nav')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-aud-jump]');
+      if (!btn) return;
+      const targetId = btn.getAttribute('data-aud-jump');
+      const targetEl = targetId ? document.getElementById(targetId) : null;
+      document.querySelectorAll('#auc-aud-nav .auc-aud-nav-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+
+    document.getElementById('btn-audience-theater')?.addEventListener('click', (e) => {
+      const active = document.body.classList.toggle('aud-focus-mode');
+      const btn = e.currentTarget;
+      if (btn) {
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.textContent = active ? 'Exit Focus' : 'Focus';
       }
     });
 
