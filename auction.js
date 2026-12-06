@@ -3,11 +3,13 @@
 
 (() => {
   const PORTAL_MODE = (document.body?.getAttribute('data-portal') || 'audience').toLowerCase();
+  const VOICE_NAME_STORAGE_KEY = 'vortex_voice_name';
   let currentAuction = null;
   let globalViewerRole = 'audience';
   let auctionSummaries = [];
   let hasMasterEnvPassword = false;
   let activePoolTab = 'QUEUE';
+  let poolSearchQuery = '';
   let activeMgmtTab = 'tab-mgmt-hammer';
   let mgmtModalMode = 'unlock';
   let lockModalMode = 'unlock';
@@ -25,6 +27,8 @@
   let seenReactionIds = new Set();
   let gavelOverlayTimer = null;
   let lastCountdownTickSec = -1;
+  let isBidSubmitting = false;
+  let activeBidSubmitMode = '';
 
   // Player Photo Upload State
   let pendingAddPlayerPhoto = '';
@@ -38,6 +42,7 @@
   let voicePeerId = '';
   let voiceSelfName = '';
   let voiceRoomAuctionId = '';
+  let voiceErrorNote = '';
   let voiceLocalStream = null;
   let voicePeersMap = new Map(); // remotePeerId -> { pc, audioEl, analyser, analyserData, speaking, remoteStream }
   let voiceRemoteList = [];
@@ -67,12 +72,58 @@
     return Number(n || 0).toLocaleString() + ' PTS';
   }
 
-  function showToast(msg) {
+  function setElText(id, text) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+
+  function setElVal(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.value = value;
+  }
+
+  function setElDisplay(id, displayVal) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = displayVal;
+  }
+
+  function loadSavedVoiceName() {
+    try {
+      return String(window.localStorage?.getItem(VOICE_NAME_STORAGE_KEY) || '').trim().slice(0, 28);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveVoiceName(name) {
+    try {
+      const trimmed = String(name || '').trim().slice(0, 28);
+      if (trimmed) {
+        window.localStorage?.setItem(VOICE_NAME_STORAGE_KEY, trimmed);
+      } else {
+        window.localStorage?.removeItem(VOICE_NAME_STORAGE_KEY);
+      }
+    } catch (e) {}
+  }
+
+  function showToast(msg, type) {
     const container = document.getElementById('auc-toast-container');
     if (!container) return;
+    const text = String(msg ?? '');
+    let resolvedType = type;
+    if (resolvedType !== 'success' && resolvedType !== 'error' && resolvedType !== 'info') {
+      if (/(fail|error|denied|invalid|blocked|unavailable|exceeds|cannot|unable|wrong|not found|not initialized|not supported|enter a |must be)/i.test(text)) {
+        resolvedType = 'error';
+      } else if (/(copied|unlocked|saved|added|imported|updated|created|joined|completed|loaded|executed|presented|sold)/i.test(text)) {
+        resolvedType = 'success';
+      } else {
+        resolvedType = 'info';
+      }
+    }
     const el = document.createElement('div');
-    el.className = 'auc-toast';
-    el.textContent = msg;
+    el.className = `auc-toast ${resolvedType}`;
+    el.setAttribute('role', resolvedType === 'error' ? 'alert' : 'status');
+    el.textContent = text;
     container.appendChild(el);
     setTimeout(() => {
       el.remove();
@@ -144,7 +195,7 @@
       }
       renderAll();
     } catch (err) {
-      if (!silent) showToast(err.message);
+      if (!silent) showToast(err.message, 'error');
     }
   }
 
@@ -385,7 +436,21 @@
       if (listEl) {
         listEl.querySelectorAll('[data-voice-peer]').forEach((row) => {
           const pid = row.getAttribute('data-voice-peer') || '';
-          row.classList.toggle('speaking', Boolean(speakingMap.get(pid)));
+          const speaking = Boolean(speakingMap.get(pid));
+          row.classList.toggle('speaking', speaking);
+          const infoEl = row.querySelector('.auc-voice-peer-info');
+          if (infoEl) {
+            const eqEl = infoEl.querySelector('.auc-voice-eq');
+            if (speaking && !eqEl) {
+              const eq = document.createElement('span');
+              eq.className = 'auc-voice-eq';
+              eq.setAttribute('aria-hidden', 'true');
+              eq.innerHTML = '<span></span><span></span><span></span>';
+              infoEl.appendChild(eq);
+            } else if (!speaking && eqEl) {
+              eqEl.remove();
+            }
+          }
         });
       }
     }, 180);
@@ -567,7 +632,7 @@
     const noteEl = document.getElementById('auc-voice-status-note');
     if (noteEl) {
       if (!voiceJoined) {
-        noteEl.textContent = 'Open voice channel — Visitors, Owners & Management can talk live.';
+        noteEl.textContent = voiceErrorNote || 'Open voice channel — Visitors, Owners & Management can talk live.';
       } else if (voiceDeafened) {
         noteEl.textContent = 'Deafened — room audio is silenced and your mic is muted.';
       } else if (voiceMuted) {
@@ -612,6 +677,7 @@
               <span class="auc-voice-peer-name">${escapeHtml(name)}${isSelf ? ' (You)' : ''}</span>
               <span class="auc-role-badge ${roleClass}" style="font-size:9px; padding:1px 6px;">${escapeHtml(roleLabel)}</span>
               <span class="${isMuted ? 'auc-pill-muted' : 'auc-pill-info'}" style="font-size:9px; padding:1px 6px;">${isMuted ? 'Muted' : 'Mic On'}</span>
+              ${isSpeaking ? '<span class="auc-voice-eq" aria-hidden="true"><span></span><span></span><span></span></span>' : ''}
             </div>
             ${
               canKick && !isSelf
@@ -650,7 +716,7 @@
       if (!res.ok) {
         if (!passiveOnly && res.status === 503) {
           const errData = await res.json().catch(() => ({}));
-          showToast(errData.error || 'Voice chat tables are not initialized.');
+          showToast(errData.error || 'Voice chat tables are not initialized.', 'error');
         }
         return;
       }
@@ -659,7 +725,7 @@
         cleanupVoiceLocalResources();
         voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
         renderVoiceRoomUI();
-        showToast('You were removed from the voice chat room by Management.');
+        showToast('You were removed from the voice chat room by Management.', 'error');
         return;
       }
 
@@ -677,15 +743,38 @@
     } catch (e) {}
   }
 
+  function formatVoiceMicErrorGuidance(err) {
+    const errName = String(err?.name || '');
+    const errMsg = String(err?.message || '');
+    if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || /denied|permission/i.test(errMsg)) {
+      return 'Microphone permission blocked. Click the lock/mic icon in your browser address bar, allow Microphone access, then click Join Voice again.';
+    }
+    if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError' || /not found|no audio|requested device/i.test(errMsg)) {
+      return 'No microphone detected. Connect or enable a microphone in your system sound settings, then click Join Voice again.';
+    }
+    if (errName === 'NotReadableError' || errName === 'TrackStartError' || /in use|busy|could not start/i.test(errMsg)) {
+      return 'Microphone is busy in another app or tab. Close the other audio session and click Join Voice to retry.';
+    }
+    return `Could not access microphone (${errMsg || 'unknown error'}). Check your browser mic permissions and try Join Voice again.`;
+  }
+
   async function joinVoiceRoom() {
     if (!currentAuction || voiceJoined || voiceConnecting) return;
+    voiceErrorNote = '';
+
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      showToast('Live microphone audio is not supported in this browser or context (requires HTTPS).');
+      voiceErrorNote = 'Microphone unavailable here. Open this page over HTTPS (or localhost) in a modern browser, then click Join Voice.';
+      renderVoiceRoomUI();
+      showToast('Live microphone audio is not supported in this browser or context (requires HTTPS).', 'error');
       return;
     }
 
     const nameInput = document.getElementById('input-voice-name');
-    let displayName = nameInput?.value.trim() || '';
+    const typedName = nameInput?.value.trim().slice(0, 28) || '';
+    if (typedName) {
+      saveVoiceName(typedName);
+    }
+    let displayName = typedName || loadSavedVoiceName();
     if (!displayName) {
       if (isMgmtUnlocked()) {
         displayName = 'Management';
@@ -739,6 +828,7 @@
 
       voiceJoined = true;
       voiceConnecting = false;
+      voiceErrorNote = '';
       voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
       applyVoiceTrackStates();
       startVoiceAnalyserLoop();
@@ -752,17 +842,19 @@
 
       await syncVoiceMesh(voiceRemoteList);
       renderVoiceRoomUI();
-      showToast('Joined live voice chat room!');
+      showToast('Joined live voice chat room!', 'success');
     } catch (err) {
       cleanupVoiceLocalResources();
+      voiceErrorNote = formatVoiceMicErrorGuidance(err);
       renderVoiceRoomUI();
-      showToast(err?.message || 'Microphone access denied or unavailable.');
+      showToast(err?.message || 'Microphone access denied or unavailable.', 'error');
     }
   }
 
   async function leaveVoiceRoom(silent = false) {
     const aid = voiceRoomAuctionId || currentAuction?.id || '';
     const pid = voicePeerId;
+    voiceErrorNote = '';
     cleanupVoiceLocalResources();
     if (pid) {
       voiceRemoteList = (voiceRemoteList || []).filter((p) => (p.peerId || p.peer_id) !== pid);
@@ -788,7 +880,7 @@
       } catch (e) {}
     }
     if (!silent) {
-      showToast('Left voice chat room.');
+      showToast('Left voice chat room.', 'info');
     }
   }
 
@@ -1068,6 +1160,10 @@
       const cls = ['auc-seat-pod', isActiveBidder ? 'active-bidder' : '', isYours ? 'is-yours' : '', isFull ? 'is-full' : '']
         .filter(Boolean)
         .join(' ');
+      const purseCap = Math.max(1, Number(cfg.purseCap) || Number(t.purseTotal) || 1);
+      const purseRem = Math.max(0, Number(t.purseRemaining) || 0);
+      const pursePct = Math.max(0, Math.min(100, Math.round((purseRem / purseCap) * 100)));
+      const purseFillTone = pursePct <= 15 ? ' critical' : pursePct <= 35 ? ' low' : '';
 
       return `
         <div class="${cls}">
@@ -1079,8 +1175,11 @@
             <span class="auc-pill-muted" style="padding:2px 6px; font-size:9px;">${escapeHtml(t.tag)}</span>
           </div>
           <div class="auc-seat-meta">
-            <strong>${Number(t.purseRemaining || 0).toLocaleString()}</strong>
+            <strong>${purseRem.toLocaleString()}</strong>
             <span>${t.filledSlots}/${Number(cfg.squadSize)} • ${t.rtmCardsRemaining} RTM</span>
+          </div>
+          <div class="auc-seat-purse-bar" role="progressbar" aria-label="${escapeHtml(t.name)} purse remaining" aria-valuenow="${pursePct}" aria-valuemin="0" aria-valuemax="100" title="${pursePct}% of purse cap remaining">
+            <div class="auc-seat-purse-fill${purseFillTone}" style="width:${pursePct}%;"></div>
           </div>
           <div class="auc-seat-paddle">PADDLE UP • ${fmtPts(live.currentBid)}</div>
         </div>`;
@@ -1290,11 +1389,11 @@
         }
       }
 
-      document.getElementById('auc-cur-role').textContent = curPlayer.role || 'FLEX';
-      document.getElementById('auc-cur-name').textContent = curPlayer.name || 'Unknown';
-      document.getElementById('auc-cur-uid').textContent = curPlayer.uid || '-';
-      document.getElementById('auc-cur-skill').textContent = curPlayer.activeSkill || 'Any';
-      document.getElementById('auc-cur-loadout').textContent = curPlayer.loadout || 'Standard';
+      setElText('auc-cur-role', curPlayer.role || 'FLEX');
+      setElText('auc-cur-name', curPlayer.name || 'Unknown');
+      setElText('auc-cur-uid', curPlayer.uid || '-');
+      setElText('auc-cur-skill', curPlayer.activeSkill || 'Any');
+      setElText('auc-cur-loadout', curPlayer.loadout || 'Standard');
 
       const cardBaseEl = document.getElementById('auc-cur-card-base');
       if (cardBaseEl) cardBaseEl.textContent = Number(live.basePrice || 0).toLocaleString();
@@ -1317,16 +1416,16 @@
         if (prevEl) prevEl.style.display = 'none';
       }
 
-      document.getElementById('auc-cur-base').textContent = fmtPts(live.basePrice);
-      document.getElementById('auc-cur-bid').textContent = fmtPts(live.currentBid);
-      document.getElementById('auc-cur-bid-label').textContent = live.highestTeamId ? 'CURRENT HIGHEST BID' : 'OPENING BASE PRICE';
-      document.getElementById('auc-cur-leader').textContent = live.highestTeamId
+      setElText('auc-cur-base', fmtPts(live.basePrice));
+      setElText('auc-cur-bid', fmtPts(live.currentBid));
+      setElText('auc-cur-bid-label', live.highestTeamId ? 'CURRENT HIGHEST BID' : 'OPENING BASE PRICE');
+      setElText('auc-cur-leader', live.highestTeamId
         ? `Leading: ${live.highestTeamName}`
-        : 'Waiting for opening bid';
-      document.getElementById('auc-cur-next-bid').textContent = fmtPts(live.nextBidAmount);
-      document.getElementById('auc-cur-slab-note').textContent = live.isOpeningBid
+        : 'Waiting for opening bid');
+      setElText('auc-cur-next-bid', fmtPts(live.nextBidAmount));
+      setElText('auc-cur-slab-note', live.isOpeningBid
         ? 'Opening at Base Price'
-        : `+${Number(live.nextBidIncrement || 0).toLocaleString()} PTS Slab Increment`;
+        : `+${Number(live.nextBidIncrement || 0).toLocaleString()} PTS Slab Increment`);
     }
 
     // Event Ticker
@@ -1362,7 +1461,7 @@
     }
 
     // Active Rules Summary
-    document.getElementById('auc-rules-preset-badge').textContent = cfg.presetName || 'Custom';
+    setElText('auc-rules-preset-badge', cfg.presetName || 'Custom');
     const rulesBox = document.getElementById('auc-rules-summary');
     if (rulesBox) {
       const slabsStr = (cfg.bidSlabs || [])
@@ -1401,8 +1500,8 @@
     const isBidderOwner = PORTAL_MODE === 'owner' && role === 'owner' && claimedTeamId === live.highestTeamId;
 
     if (live.phase === 'RTM_PENDING') {
-      headline.textContent = `${live.rtmTeamName} RTM Decision (${fmtPts(live.currentBid)})`;
-      desc.textContent = `${live.rtmTeamName} may exercise their RTM Card to match ${live.highestTeamName}'s winning bid of ${fmtPts(live.currentBid)}.`;
+      if (headline) headline.textContent = `${live.rtmTeamName} RTM Decision (${fmtPts(live.currentBid)})`;
+      if (desc) desc.textContent = `${live.rtmTeamName} may exercise their RTM Card to match ${live.highestTeamName}'s winning bid of ${fmtPts(live.currentBid)}.`;
       if (isMgmt || isRtmOwner) {
         controls.innerHTML = `
           <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="MATCH">Exercise RTM Card (${fmtPts(live.currentBid)})</button>
@@ -1412,8 +1511,8 @@
         controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} Owner / Management decision...</span>`;
       }
     } else if (live.phase === 'RTM_COUNTER') {
-      headline.textContent = `${live.highestTeamName} Final Counter-Bid Chance`;
-      desc.textContent = `${live.rtmTeamName} exercised RTM! Under IPL RTM rules, ${live.highestTeamName} gets ONE chance to raise above ${fmtPts(live.currentBid)} or pass.`;
+      if (headline) headline.textContent = `${live.highestTeamName} Final Counter-Bid Chance`;
+      if (desc) desc.textContent = `${live.rtmTeamName} exercised RTM! Under IPL RTM rules, ${live.highestTeamName} gets ONE chance to raise above ${fmtPts(live.currentBid)} or pass.`;
       if (isMgmt || isBidderOwner) {
         const minRaise = Number(live.currentBid) + Math.max(100, Number(live.nextBidIncrement) || 500);
         controls.innerHTML = `
@@ -1425,8 +1524,8 @@
         controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.highestTeamName)} final raise decision...</span>`;
       }
     } else if (live.phase === 'RTM_FINAL') {
-      headline.textContent = `${live.rtmTeamName} Final RTM Confirmation`;
-      desc.textContent = `${live.highestTeamName} raised to ${fmtPts(live.currentBid)}. ${live.rtmTeamName} can accept via RTM or decline.`;
+      if (headline) headline.textContent = `${live.rtmTeamName} Final RTM Confirmation`;
+      if (desc) desc.textContent = `${live.highestTeamName} raised to ${fmtPts(live.currentBid)}. ${live.rtmTeamName} can accept via RTM or decline.`;
       if (isMgmt || isRtmOwner) {
         controls.innerHTML = `
           <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="ACCEPT">Accept &amp; Buy via RTM (${fmtPts(live.currentBid)})</button>
@@ -1436,6 +1535,39 @@
         controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} final confirmation...</span>`;
       }
     }
+  }
+
+  function getActiveDeckTeam(teams) {
+    if (!currentAuction || !Array.isArray(teams) || teams.length === 0) return null;
+    const role = currentAuction.viewerRole;
+    if (role === 'owner') {
+      return teams.find((t) => t.id === currentAuction.claimedTeamId) || null;
+    }
+    if (role === 'management') {
+      const selId = document.getElementById('auc-mgmt-team-select')?.value || '';
+      return teams.find((t) => t.id === selId) || teams[0] || null;
+    }
+    return null;
+  }
+
+  function getBidGuardReason(live, activeTeam, cfg) {
+    const nextBid = Number(live?.nextBidAmount) || 0;
+    if (!live || live.phase !== 'BIDDING' || !currentAuction?.currentPlayer) {
+      return live?.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
+    }
+    if (!activeTeam) {
+      return 'Select or claim a franchise to bid.';
+    }
+    if (live.highestTeamId === activeTeam.id) {
+      return 'Your team already holds the highest bid.';
+    }
+    if (Number(activeTeam.openSlots) <= 0) {
+      return `Squad complete (${cfg?.squadSize}/${cfg?.squadSize} slots filled).`;
+    }
+    if (nextBid > Number(activeTeam.maxPermittedBid || 0)) {
+      return `Exceeds Max Permitted Bid (${fmtPts(activeTeam.maxPermittedBid)} after ${fmtPts(activeTeam.reserveHeld)} mandatory reserve).`;
+    }
+    return '';
   }
 
   function renderOwnerDeck(live, teams) {
@@ -1463,10 +1595,10 @@
     if (role === 'owner') {
       if (pickerWrap) pickerWrap.style.display = 'none';
       activeTeam = teams.find((t) => t.id === currentAuction.claimedTeamId) || null;
-      document.getElementById('auc-deck-kicker').textContent = 'VERIFIED TEAM OWNER CONSOLE';
+      setElText('auc-deck-kicker', 'VERIFIED TEAM OWNER CONSOLE');
     } else {
       if (pickerWrap) pickerWrap.style.display = 'flex';
-      document.getElementById('auc-deck-kicker').textContent = 'MANAGEMENT OVERRIDE BIDDER';
+      setElText('auc-deck-kicker', 'MANAGEMENT OVERRIDE BIDDER');
       if (teamSelect) {
         const prevVal = teamSelect.value;
         teamSelect.innerHTML = teams
@@ -1485,12 +1617,12 @@
     }
 
     const cfg = currentAuction.config || {};
-    document.getElementById('auc-deck-team-name').textContent = activeTeam.name;
-    document.getElementById('auc-deck-purse').textContent = fmtPts(activeTeam.purseRemaining);
-    document.getElementById('auc-deck-slots').textContent = `${activeTeam.openSlots} / ${cfg.squadSize} OPEN`;
-    document.getElementById('auc-deck-reserve').textContent = fmtPts(activeTeam.reserveHeld);
-    document.getElementById('auc-deck-max-bid').textContent = fmtPts(activeTeam.maxPermittedBid);
-    document.getElementById('auc-deck-rtm').textContent = `${activeTeam.rtmCardsRemaining} LEFT`;
+    setElText('auc-deck-team-name', activeTeam.name);
+    setElText('auc-deck-purse', fmtPts(activeTeam.purseRemaining));
+    setElText('auc-deck-slots', `${activeTeam.openSlots} / ${cfg.squadSize} OPEN`);
+    setElText('auc-deck-reserve', fmtPts(activeTeam.reserveHeld));
+    setElText('auc-deck-max-bid', fmtPts(activeTeam.maxPermittedBid));
+    setElText('auc-deck-rtm', `${activeTeam.rtmCardsRemaining} LEFT`);
 
     const bidBtn = document.getElementById('btn-place-bid');
     const customIn = document.getElementById('input-custom-bid');
@@ -1498,32 +1630,44 @@
     const guardEl = document.getElementById('auc-bid-guard-msg');
     const nextBid = Number(live.nextBidAmount) || 0;
 
-    let guardReason = '';
-    if (live.phase !== 'BIDDING' || !currentAuction.currentPlayer) {
-      guardReason = live.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
-    } else if (live.highestTeamId === activeTeam.id) {
-      guardReason = 'Your team already holds the highest bid.';
-    } else if (activeTeam.openSlots <= 0) {
-      guardReason = `Squad complete (${cfg.squadSize}/${cfg.squadSize} slots filled).`;
-    } else if (nextBid > activeTeam.maxPermittedBid) {
-      guardReason = `Exceeds Max Permitted Bid (${fmtPts(activeTeam.maxPermittedBid)} after ${fmtPts(activeTeam.reserveHeld)} mandatory reserve).`;
-    }
+    const guardReason = getBidGuardReason(live, activeTeam, cfg);
+    const blocked = Boolean(guardReason) || isBidSubmitting;
 
     if (bidBtn) {
-      bidBtn.disabled = Boolean(guardReason);
-      bidBtn.textContent = live.isOpeningBid
+      bidBtn.disabled = blocked;
+      bidBtn.classList.toggle('auc-btn-loading', isBidSubmitting && activeBidSubmitMode === 'standard');
+      const labelText = live.isOpeningBid
         ? `BID BASE (${fmtPts(nextBid)})`
         : `+${Number(live.nextBidIncrement || 0).toLocaleString()} → ${fmtPts(nextBid)}`;
+      const labelEl = bidBtn.querySelector('#btn-place-bid-label');
+      if (labelEl) {
+        labelEl.textContent = labelText;
+      } else if (PORTAL_MODE === 'owner') {
+        bidBtn.innerHTML = `<span id="btn-place-bid-label">${escapeHtml(labelText)}</span><kbd class="auc-kbd-hint" aria-hidden="true">B</kbd>`;
+      } else {
+        bidBtn.textContent = labelText;
+      }
     }
     if (customIn) {
       customIn.min = String(nextBid);
       customIn.max = String(activeTeam.maxPermittedBid);
       customIn.placeholder = `Min ${Number(nextBid).toLocaleString()} PTS`;
-      customIn.disabled = Boolean(guardReason);
+      customIn.disabled = blocked;
     }
     if (customBtn) {
-      customBtn.disabled = Boolean(guardReason);
+      customBtn.disabled = blocked;
+      customBtn.classList.toggle('auc-btn-loading', isBidSubmitting && activeBidSubmitMode === 'custom');
     }
+
+    const anchorBid = live.highestTeamId ? Number(live.currentBid || 0) : Number(live.basePrice || 0);
+    const maxBid = Number(activeTeam.maxPermittedBid || 0);
+    deck.querySelectorAll('.auc-quick-chip[data-quick-bid-add]').forEach((chip) => {
+      const delta = Number(chip.getAttribute('data-quick-bid-add')) || 0;
+      const candidate = Math.min(maxBid, Math.max(nextBid, anchorBid + delta));
+      chip.disabled = blocked || candidate < nextBid;
+      chip.title = guardReason ? guardReason : `Prefill ${fmtPts(candidate)}`;
+    });
+
     if (guardEl) {
       guardEl.textContent = guardReason;
     }
@@ -1617,20 +1761,34 @@
     const unsoldList = players.filter((p) => p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE' || p.status === 'UNSOLD_FINAL');
     const soldList = players.filter((p) => p.status === 'SOLD' || p.status === 'RETAINED');
 
-    document.getElementById('cnt-queue').textContent = String(queueList.length);
-    document.getElementById('cnt-unsold').textContent = String(unsoldList.length);
-    document.getElementById('cnt-sold').textContent = String(soldList.length);
+    setElText('cnt-queue', String(queueList.length));
+    setElText('cnt-unsold', String(unsoldList.length));
+    setElText('cnt-sold', String(soldList.length));
 
     let list = queueList;
     if (activePoolTab === 'UNSOLD') list = unsoldList;
     if (activePoolTab === 'SOLD') list = soldList;
 
-    if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${isMgmt ? 6 : 5}" class="auc-muted-empty">No players in this list yet.</td></tr>`;
+    const rawQuery = poolSearchQuery.trim();
+    const q = rawQuery.toLowerCase();
+    const filteredList = q
+      ? list.filter((p) => {
+          const fields = [p.name, p.uid, p.role, p.activeSkill, p.loadout, p.soldToTeamName];
+          return fields.some((f) => String(f || '').toLowerCase().includes(q));
+        })
+      : list;
+
+    if (filteredList.length === 0) {
+      if (q) {
+        const tabLabel = activePoolTab === 'UNSOLD' ? 'Unsold List' : activePoolTab === 'SOLD' ? 'Sold & Retained' : 'Upcoming Queue';
+        tbody.innerHTML = `<tr><td colspan="${isMgmt ? 6 : 5}" class="auc-muted-empty">No players match &ldquo;${escapeHtml(rawQuery)}&rdquo; in ${tabLabel}. <button type="button" class="auc-btn-ghost" style="margin-left:8px;" data-auc-action="clear-pool-search">Clear Search</button></td></tr>`;
+      } else {
+        tbody.innerHTML = `<tr><td colspan="${isMgmt ? 6 : 5}" class="auc-muted-empty">No players in this list yet.</td></tr>`;
+      }
       return;
     }
 
-    tbody.innerHTML = list
+    tbody.innerHTML = filteredList
       .map((p, idx) => {
         const statusHtml =
           p.status === 'SOLD'
@@ -1724,19 +1882,19 @@
     const sig = `${currentAuction.id}:${currentAuction.updatedAt}`;
     if (rulesFormPopulatedId !== sig && document.activeElement?.closest('#tab-mgmt-rules') === null) {
       rulesFormPopulatedId = sig;
-      document.getElementById('rule-title').value = currentAuction.title || '';
-      document.getElementById('rule-purse-cap').value = cfg.purseCap ?? 60000;
-      document.getElementById('rule-squad-size').value = cfg.squadSize ?? 4;
-      document.getElementById('rule-std-base').value = cfg.stdBasePrice ?? 2000;
-      document.getElementById('rule-unsold-base').value = cfg.unsoldBasePrice ?? 1000;
-      document.getElementById('rule-reserve-slot').value = cfg.reservePerSlot ?? 2000;
-      document.getElementById('rule-max-retentions').value = cfg.maxRetentions ?? 1;
-      document.getElementById('rule-max-rtm').value = cfg.maxRtmCards ?? 1;
-      document.getElementById('rule-lot-sec').value = cfg.lotDurationSec ?? 20;
-      document.getElementById('rule-reset-sec').value = cfg.bidIncrementResetSec ?? 12;
-      document.getElementById('rule-slabs-text').value = (cfg.bidSlabs || [])
+      setElVal('rule-title', currentAuction.title || '');
+      setElVal('rule-purse-cap', cfg.purseCap ?? 60000);
+      setElVal('rule-squad-size', cfg.squadSize ?? 4);
+      setElVal('rule-std-base', cfg.stdBasePrice ?? 2000);
+      setElVal('rule-unsold-base', cfg.unsoldBasePrice ?? 1000);
+      setElVal('rule-reserve-slot', cfg.reservePerSlot ?? 2000);
+      setElVal('rule-max-retentions', cfg.maxRetentions ?? 1);
+      setElVal('rule-max-rtm', cfg.maxRtmCards ?? 1);
+      setElVal('rule-lot-sec', cfg.lotDurationSec ?? 20);
+      setElVal('rule-reset-sec', cfg.bidIncrementResetSec ?? 12);
+      setElVal('rule-slabs-text', (cfg.bidSlabs || [])
         .map((s) => `${s.upTo}, ${s.increment}, ${s.label || ''}`)
-        .join('\n');
+        .join('\n'));
     }
   }
 
@@ -1761,8 +1919,8 @@
     document.querySelectorAll('#mgmt-modal-mode-tabs .auc-tab-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-mgmt-mode') === mode);
     });
-    document.getElementById('mgmt-mode-unlock').style.display = mode === 'unlock' ? 'block' : 'none';
-    document.getElementById('mgmt-mode-create').style.display = mode === 'create' ? 'block' : 'none';
+    setElDisplay('mgmt-mode-unlock', mode === 'unlock' ? 'block' : 'none');
+    setElDisplay('mgmt-mode-create', mode === 'create' ? 'block' : 'none');
 
     const lblPass = document.getElementById('lbl-create-pass');
     const passIn = document.getElementById('input-create-pass');
@@ -1779,20 +1937,19 @@
       }
     }
 
-    document.getElementById('btn-submit-mgmt-auth').textContent =
-      mode === 'unlock' ? 'Unlock Management' : 'Create & Enter Auction';
+    setElText('btn-submit-mgmt-auth', mode === 'unlock' ? 'Unlock Management' : 'Create & Enter Auction');
     if (modal) modal.classList.add('show');
   }
 
   function openOwnerModal(preselectTeamId = '') {
     if (!currentAuction) {
-      showToast('No active auction selected.');
+      showToast('No active auction selected.', 'error');
       return;
     }
     const sel = document.getElementById('select-owner-team');
     const err = document.getElementById('owner-auth-error');
     if (err) err.style.display = 'none';
-    document.getElementById('input-owner-password').value = '';
+    setElVal('input-owner-password', '');
 
     const teams = currentAuction.teams || [];
     if (sel) {
@@ -1822,23 +1979,23 @@
     if (prevSel) prevSel.innerHTML = teamOpts;
     if (targetSel) targetSel.innerHTML = teamOpts;
 
-    document.getElementById('edit-pl-id').value = p.id;
-    document.getElementById('edit-pl-name').value = p.name || '';
-    document.getElementById('edit-pl-uid').value = p.uid || '';
-    document.getElementById('edit-pl-role').value = p.role || 'Flex';
-    document.getElementById('edit-pl-skill').value = p.activeSkill || '';
-    document.getElementById('edit-pl-loadout').value = p.loadout || '';
-    document.getElementById('edit-pl-base').value = p.customBasePrice ?? '';
+    setElVal('edit-pl-id', p.id);
+    setElVal('edit-pl-name', p.name || '');
+    setElVal('edit-pl-uid', p.uid || '');
+    setElVal('edit-pl-role', p.role || 'Flex');
+    setElVal('edit-pl-skill', p.activeSkill || '');
+    setElVal('edit-pl-loadout', p.loadout || '');
+    setElVal('edit-pl-base', p.customBasePrice ?? '');
     if (prevSel) prevSel.value = p.previousTeamId || '';
-    document.getElementById('edit-pl-prev-price').value = p.previousPrice || 0;
-    document.getElementById('edit-pl-action-mode').value = 'KEEP';
+    setElVal('edit-pl-prev-price', p.previousPrice || 0);
+    setElVal('edit-pl-action-mode', 'KEEP');
     if (targetSel) targetSel.value = p.soldToTeamId || p.previousTeamId || '';
-    document.getElementById('edit-pl-override-price').value = p.soldPrice || p.previousPrice || currentAuction.config?.stdBasePrice || 2000;
+    setElVal('edit-pl-override-price', p.soldPrice || p.previousPrice || currentAuction.config?.stdBasePrice || 2000);
     pendingEditPlayerPhoto = null;
     const editPhotoIn = document.getElementById('edit-pl-photo');
     if (editPhotoIn) editPhotoIn.value = '';
     setUploadPreview('edit-pl-photo-preview', 'btn-edit-pl-photo-clear', p.photoUrl || '');
-    document.getElementById('edit-player-error').style.display = 'none';
+    setElDisplay('edit-player-error', 'none');
     document.getElementById('modal-edit-player')?.classList.add('show');
   }
 
@@ -1874,6 +2031,92 @@
       if (soundEnabled) ensureAudioCtx();
     }, { once: true });
 
+    // Place Standard or Custom Bid (with in-flight double-bid lock)
+    async function submitTeamBid(useCustom = false) {
+      if (!currentAuction || isBidSubmitting) return;
+      const role = currentAuction.viewerRole;
+      const teamId =
+        role === 'owner'
+          ? currentAuction.claimedTeamId
+          : document.getElementById('auc-mgmt-team-select')?.value || '';
+      const payload = {
+        action: 'place-bid',
+        auctionId: currentAuction.id,
+        teamId
+      };
+      if (useCustom) {
+        const raw = document.getElementById('input-custom-bid')?.value;
+        if (raw === undefined || String(raw).trim() === '') {
+          showToast('Enter a custom bid amount first.', 'error');
+          return;
+        }
+        payload.customAmount = Number(raw);
+      }
+
+      isBidSubmitting = true;
+      activeBidSubmitMode = useCustom ? 'custom' : 'standard';
+      renderOwnerDeck(currentAuction.liveState || {}, currentAuction.teams || []);
+
+      try {
+        await apiPostAuction(payload);
+        if (useCustom) {
+          setElVal('input-custom-bid', '');
+        }
+        isBidSubmitting = false;
+        activeBidSubmitMode = '';
+        renderAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        isBidSubmitting = false;
+        activeBidSubmitMode = '';
+        document.getElementById('btn-place-bid')?.classList.remove('auc-btn-loading');
+        document.getElementById('btn-place-custom-bid')?.classList.remove('auc-btn-loading');
+        if (currentAuction) {
+          renderOwnerDeck(currentAuction.liveState || {}, currentAuction.teams || []);
+        }
+      }
+    }
+
+    // Modal Backdrop Dismiss
+    document.querySelectorAll('.auc-modal-overlay').forEach((overlay) => {
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) {
+          overlay.classList.remove('show');
+        }
+      });
+    });
+
+    // Global Keyboard Shortcuts: Escape closes modals; 'B' places standard Owner bid on desktop
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const openModals = document.querySelectorAll('.auc-modal-overlay.show');
+        if (openModals.length > 0) {
+          e.preventDefault();
+          openModals.forEach((m) => m.classList.remove('show'));
+        }
+        return;
+      }
+
+      if (PORTAL_MODE !== 'owner') return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.key !== 'b' && e.key !== 'B') return;
+
+      const target = e.target;
+      if (target && target.closest && target.closest('input, textarea, select, [contenteditable]')) {
+        return;
+      }
+      if (document.querySelector('.auc-modal-overlay.show')) return;
+
+      const deck = document.getElementById('auc-owner-deck');
+      const bidBtn = document.getElementById('btn-place-bid');
+      if (!deck || deck.style.display === 'none' || !bidBtn || bidBtn.disabled || bidBtn.getClientRects().length === 0 || isBidSubmitting) {
+        return;
+      }
+      e.preventDefault();
+      submitTeamBid(false);
+    });
+
     document.getElementById('btn-toggle-sound')?.addEventListener('click', () => {
       soundEnabled = !soundEnabled;
       const btn = document.getElementById('btn-toggle-sound');
@@ -1906,15 +2149,19 @@
     document.getElementById('auc-room-selector')?.addEventListener('change', async (e) => {
       const id = e.target.value;
       if (!id) return;
-      if (voiceJoined && id !== voiceRoomAuctionId) {
-        await leaveVoiceRoom(true);
-      }
-      const data = await apiGetAuction(id);
-      if (data.auction) {
-        currentAuction = data.auction;
-        setUrlAuctionId(id);
-        renderAll();
-        syncVoiceRoom(true);
+      try {
+        if (voiceJoined && id !== voiceRoomAuctionId) {
+          await leaveVoiceRoom(true);
+        }
+        const data = await apiGetAuction(id);
+        if (data.auction) {
+          currentAuction = data.auction;
+          setUrlAuctionId(id);
+          renderAll();
+          syncVoiceRoom(true);
+        }
+      } catch (err) {
+        showToast(err.message, 'error');
       }
     });
 
@@ -1922,27 +2169,30 @@
       if (!currentAuction) return;
       const url = new URL('/auction', window.location.origin);
       url.searchParams.set('id', currentAuction.id);
-      navigator.clipboard?.writeText(url.toString()).then(() => {
-        showToast('Audience live broadcast link copied.');
-      });
+      navigator.clipboard?.writeText(url.toString()).then(
+        () => showToast('Audience live broadcast link copied.', 'success'),
+        () => showToast('Unable to copy link automatically.', 'error')
+      );
     });
 
     document.getElementById('btn-copy-audience-link')?.addEventListener('click', () => {
       if (!currentAuction) return;
       const url = new URL('/auction', window.location.origin);
       url.searchParams.set('id', currentAuction.id);
-      navigator.clipboard?.writeText(url.toString()).then(() => {
-        showToast('Audience broadcast link (/auction) copied!');
-      });
+      navigator.clipboard?.writeText(url.toString()).then(
+        () => showToast('Audience broadcast link (/auction) copied!', 'success'),
+        () => showToast('Unable to copy link automatically.', 'error')
+      );
     });
 
     document.getElementById('btn-copy-owner-link')?.addEventListener('click', () => {
       if (!currentAuction) return;
       const url = new URL('/auction-owner', window.location.origin);
       url.searchParams.set('id', currentAuction.id);
-      navigator.clipboard?.writeText(url.toString()).then(() => {
-        showToast('Team Owner portal link (/auction-owner) copied!');
-      });
+      navigator.clipboard?.writeText(url.toString()).then(
+        () => showToast('Team Owner portal link (/auction-owner) copied!', 'success'),
+        () => showToast('Unable to copy link automatically.', 'error')
+      );
     });
 
     document.getElementById('btn-gate-claim-owner')?.addEventListener('click', async () => {
@@ -1959,9 +2209,9 @@
           password,
           switchRole: true
         });
-        document.getElementById('gate-owner-password').value = '';
+        setElVal('gate-owner-password', '');
         renderAll();
-        showToast(`Unlocked Owner Access: ${data.claimedTeamName}`);
+        showToast(`Unlocked Owner Access: ${data.claimedTeamName}`, 'success');
       } catch (err) {
         if (errBox) {
           errBox.textContent = err.message;
@@ -1977,16 +2227,15 @@
       document.querySelectorAll('#lock-mode-tabs .auc-tab-btn').forEach((b) => {
         b.classList.toggle('active', b.getAttribute('data-lock-mode') === lockModalMode);
       });
-      document.getElementById('lock-panel-unlock').style.display = lockModalMode === 'unlock' ? 'block' : 'none';
-      document.getElementById('lock-panel-create').style.display = lockModalMode === 'create' ? 'block' : 'none';
-      document.getElementById('lock-screen-error').style.display = 'none';
-      document.getElementById('btn-lock-submit').textContent =
-        lockModalMode === 'unlock' ? 'Unlock Management Console' : 'Create & Enter Management Console';
+      setElDisplay('lock-panel-unlock', lockModalMode === 'unlock' ? 'block' : 'none');
+      setElDisplay('lock-panel-create', lockModalMode === 'create' ? 'block' : 'none');
+      setElDisplay('lock-screen-error', 'none');
+      setElText('btn-lock-submit', lockModalMode === 'unlock' ? 'Unlock Management Console' : 'Create & Enter Management Console');
     });
 
     document.getElementById('btn-lock-submit')?.addEventListener('click', async () => {
       const errBox = document.getElementById('lock-screen-error');
-      errBox.style.display = 'none';
+      if (errBox) errBox.style.display = 'none';
       try {
         if (lockModalMode === 'unlock') {
           const auctionId = document.getElementById('lock-room-select')?.value || currentAuction?.id || '';
@@ -1996,10 +2245,10 @@
             auctionId,
             password
           });
-          document.getElementById('lock-mgmt-password').value = '';
+          setElVal('lock-mgmt-password', '');
           globalViewerRole = 'management';
           await refreshAuctionState(true);
-          showToast('Management Command Center unlocked.');
+          showToast('Management Command Center unlocked.', 'success');
         } else {
           const title = document.getElementById('lock-create-title')?.value.trim() || '';
           const managementPassword = document.getElementById('lock-create-pass')?.value || '';
@@ -2010,19 +2259,21 @@
             managementPassword,
             useCplPreset
           });
-          document.getElementById('lock-create-title').value = '';
-          document.getElementById('lock-create-pass').value = '';
+          setElVal('lock-create-title', '');
+          setElVal('lock-create-pass', '');
           globalViewerRole = 'management';
           if (data.auction) {
             currentAuction = data.auction;
             setUrlAuctionId(currentAuction.id);
           }
           await refreshAuctionState(true);
-          showToast('Auction room created & Management unlocked.');
+          showToast('Auction room created & Management unlocked.', 'success');
         }
       } catch (err) {
-        errBox.textContent = err.message;
-        errBox.style.display = 'block';
+        if (errBox) {
+          errBox.textContent = err.message;
+          errBox.style.display = 'block';
+        }
       }
     });
 
@@ -2046,32 +2297,32 @@
 
     document.getElementById('btn-submit-mgmt-auth')?.addEventListener('click', async () => {
       const errBox = document.getElementById('mgmt-auth-error');
-      errBox.style.display = 'none';
+      if (errBox) errBox.style.display = 'none';
       try {
         if (mgmtModalMode === 'unlock') {
-          const password = document.getElementById('input-mgmt-password').value;
+          const password = document.getElementById('input-mgmt-password')?.value || '';
           await apiPostAuction({
             action: 'unlock-management',
             auctionId: currentAuction?.id || '',
             password
           });
-          document.getElementById('input-mgmt-password').value = '';
+          setElVal('input-mgmt-password', '');
           document.getElementById('modal-mgmt-auth')?.classList.remove('show');
           globalViewerRole = 'management';
           await refreshAuctionState(true);
-          showToast('Management access unlocked.');
+          showToast('Management access unlocked.', 'success');
         } else {
-          const title = document.getElementById('input-create-title').value.trim();
-          const managementPassword = document.getElementById('input-create-pass').value;
-          const useCplPreset = document.getElementById('input-create-cpl-preset').checked;
+          const title = document.getElementById('input-create-title')?.value.trim() || '';
+          const managementPassword = document.getElementById('input-create-pass')?.value || '';
+          const useCplPreset = Boolean(document.getElementById('input-create-cpl-preset')?.checked);
           const data = await apiPostAuction({
             action: 'create-auction',
             title,
             managementPassword,
             useCplPreset
           });
-          document.getElementById('input-create-title').value = '';
-          document.getElementById('input-create-pass').value = '';
+          setElVal('input-create-title', '');
+          setElVal('input-create-pass', '');
           document.getElementById('modal-mgmt-auth')?.classList.remove('show');
           globalViewerRole = 'management';
           if (data.auction) {
@@ -2079,20 +2330,23 @@
             setUrlAuctionId(currentAuction.id);
           }
           await refreshAuctionState(true);
-          showToast('Auction room created & Management unlocked.');
+          showToast('Auction room created & Management unlocked.', 'success');
         }
       } catch (err) {
-        errBox.textContent = err.message;
-        errBox.style.display = 'block';
+        if (errBox) {
+          errBox.textContent = err.message;
+          errBox.style.display = 'block';
+        }
       }
     });
 
     document.getElementById('btn-submit-owner-auth')?.addEventListener('click', async () => {
+      if (!currentAuction) return;
       const errBox = document.getElementById('owner-auth-error');
-      errBox.style.display = 'none';
+      if (errBox) errBox.style.display = 'none';
       try {
-        const teamId = document.getElementById('select-owner-team').value;
-        const password = document.getElementById('input-owner-password').value;
+        const teamId = document.getElementById('select-owner-team')?.value || '';
+        const password = document.getElementById('input-owner-password')?.value || '';
         const data = await apiPostAuction({
           action: 'unlock-owner',
           auctionId: currentAuction.id,
@@ -2102,10 +2356,12 @@
         });
         document.getElementById('modal-owner-auth')?.classList.remove('show');
         renderAll();
-        showToast(`Unlocked Owner Access: ${data.claimedTeamName}`);
+        showToast(`Unlocked Owner Access: ${data.claimedTeamName}`, 'success');
       } catch (err) {
-        errBox.textContent = err.message;
-        errBox.style.display = 'block';
+        if (errBox) {
+          errBox.textContent = err.message;
+          errBox.style.display = 'block';
+        }
       }
     });
 
@@ -2117,44 +2373,11 @@
         await apiPostAuction({ action: 'logout-role' });
         globalViewerRole = 'audience';
         await refreshAuctionState(true);
-        showToast(PORTAL_MODE === 'management' ? 'Management Console locked.' : 'Team ownership released.');
+        showToast(PORTAL_MODE === 'management' ? 'Management Console locked.' : 'Team ownership released.', 'info');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
-
-    // Place Standard or Custom Bid
-    const submitTeamBid = async (useCustom = false) => {
-      if (!currentAuction) return;
-      const role = currentAuction.viewerRole;
-      const teamId =
-        role === 'owner'
-          ? currentAuction.claimedTeamId
-          : document.getElementById('auc-mgmt-team-select')?.value || '';
-      const payload = {
-        action: 'place-bid',
-        auctionId: currentAuction.id,
-        teamId
-      };
-      if (useCustom) {
-        const raw = document.getElementById('input-custom-bid')?.value;
-        if (raw === undefined || String(raw).trim() === '') {
-          showToast('Enter a custom bid amount first.');
-          return;
-        }
-        payload.customAmount = Number(raw);
-      }
-      try {
-        await apiPostAuction(payload);
-        if (useCustom) {
-          const inp = document.getElementById('input-custom-bid');
-          if (inp) inp.value = '';
-        }
-        renderAll();
-      } catch (err) {
-        showToast(err.message);
-      }
-    };
 
     document.getElementById('btn-place-bid')?.addEventListener('click', () => submitTeamBid(false));
     document.getElementById('btn-place-custom-bid')?.addEventListener('click', () => submitTeamBid(true));
@@ -2162,6 +2385,36 @@
       if (ev.key === 'Enter') {
         ev.preventDefault();
         submitTeamBid(true);
+      }
+    });
+
+    // Quick Jump-Bid Chips (+1K, +2K, +5K)
+    document.getElementById('auc-owner-deck')?.addEventListener('click', (e) => {
+      const chip = e.target.closest('.auc-quick-chip[data-quick-bid-add]');
+      if (!chip || chip.disabled || !currentAuction || isBidSubmitting) return;
+      const live = currentAuction.liveState || {};
+      const cfg = currentAuction.config || {};
+      const teams = currentAuction.teams || [];
+      const activeTeam = getActiveDeckTeam(teams);
+      const guardReason = getBidGuardReason(live, activeTeam, cfg);
+      if (guardReason) {
+        showToast(guardReason, 'error');
+        return;
+      }
+
+      const delta = Number(chip.getAttribute('data-quick-bid-add')) || 0;
+      const nextBid = Number(live.nextBidAmount) || 0;
+      const anchorBid = live.highestTeamId ? Number(live.currentBid || 0) : Number(live.basePrice || 0);
+      const maxPermitted = Number(activeTeam?.maxPermittedBid || 0);
+      const targetBid = Math.min(maxPermitted, Math.max(nextBid, anchorBid + delta));
+
+      const customIn = document.getElementById('input-custom-bid');
+      const customBtn = document.getElementById('btn-place-custom-bid');
+      if (customIn) {
+        customIn.value = String(targetBid);
+      }
+      if (customBtn && !customBtn.disabled) {
+        customBtn.focus({ preventScroll: true });
       }
     });
 
@@ -2197,7 +2450,7 @@
         }
         renderAll();
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
@@ -2207,7 +2460,17 @@
       if (btn) openOwnerModal(btn.getAttribute('data-team-id') || '');
     });
 
-    // Pool Ledger Tabs & Management Actions
+    // Pool Search Filter & Ledger Tabs + Management Actions
+    const poolSearchInput = document.getElementById('auc-pool-search');
+    if (poolSearchInput) {
+      const handlePoolSearch = () => {
+        poolSearchQuery = poolSearchInput.value || '';
+        renderPoolTable();
+      };
+      poolSearchInput.addEventListener('input', handlePoolSearch);
+      poolSearchInput.addEventListener('search', handlePoolSearch);
+    }
+
     document.getElementById('auc-pool-tabs')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-pool-tab]');
       if (!btn) return;
@@ -2218,23 +2481,34 @@
 
     document.getElementById('auc-pool-tbody')?.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-auc-action]');
-      if (!btn || !currentAuction) return;
+      if (!btn) return;
       const act = btn.getAttribute('data-auc-action');
+      if (act === 'clear-pool-search') {
+        poolSearchQuery = '';
+        const searchEl = document.getElementById('auc-pool-search');
+        if (searchEl) {
+          searchEl.value = '';
+          searchEl.focus();
+        }
+        renderPoolTable();
+        return;
+      }
+      if (!currentAuction) return;
       const pid = btn.getAttribute('data-player-id');
       try {
         if (act === 'jump-player') {
           await apiPostAuction({ action: 'control-auction', auctionId: currentAuction.id, command: 'JUMP_PLAYER', playerId: pid });
           renderAll();
-          showToast('Player presented to the Bidding Table.');
+          showToast('Player presented to the Bidding Table.', 'success');
         } else if (act === 'open-edit-player') {
           openEditPlayerModal(pid);
         } else if (act === 'delete-player') {
           await apiPostAuction({ action: 'delete-player', auctionId: currentAuction.id, playerId: pid });
           renderAll();
-          showToast('Player removed.');
+          showToast('Player removed.', 'info');
         }
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
@@ -2258,9 +2532,9 @@
       try {
         await apiPostAuction({ action: 'control-auction', auctionId: currentAuction.id, command: cmd });
         renderAll();
-        showToast(`Command executed: ${cmd.replace('_', ' ')}`);
+        showToast(`Command executed: ${cmd.replace('_', ' ')}`, 'success');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
@@ -2273,9 +2547,9 @@
         await apiPostAuction({ action: 'delete-auction', auctionId: currentAuction.id });
         currentAuction = null;
         await refreshAuctionState(true);
-        showToast('Auction deleted.');
+        showToast('Auction deleted.', 'info');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
@@ -2286,39 +2560,39 @@
         await apiPostAuction({
           action: 'upsert-team',
           auctionId: currentAuction.id,
-          teamId: document.getElementById('mgmt-team-edit-id').value,
-          name: document.getElementById('mgmt-team-name').value.trim(),
-          tag: document.getElementById('mgmt-team-tag').value.trim(),
-          color: document.getElementById('mgmt-team-color').value,
-          ownerPassword: document.getElementById('mgmt-team-pass').value,
-          purseTotal: document.getElementById('mgmt-team-purse').value,
-          purseRemaining: document.getElementById('mgmt-team-purse-rem').value,
-          rtmCardsRemaining: document.getElementById('mgmt-team-rtm').value
+          teamId: document.getElementById('mgmt-team-edit-id')?.value || '',
+          name: document.getElementById('mgmt-team-name')?.value.trim() || '',
+          tag: document.getElementById('mgmt-team-tag')?.value.trim() || '',
+          color: document.getElementById('mgmt-team-color')?.value || '#f59e0b',
+          ownerPassword: document.getElementById('mgmt-team-pass')?.value || '',
+          purseTotal: document.getElementById('mgmt-team-purse')?.value || '',
+          purseRemaining: document.getElementById('mgmt-team-purse-rem')?.value || '',
+          rtmCardsRemaining: document.getElementById('mgmt-team-rtm')?.value || ''
         });
-        document.getElementById('mgmt-team-edit-id').value = '';
-        document.getElementById('mgmt-team-name').value = '';
-        document.getElementById('mgmt-team-tag').value = '';
-        document.getElementById('mgmt-team-pass').value = '';
-        document.getElementById('mgmt-team-purse').value = '';
-        document.getElementById('mgmt-team-purse-rem').value = '';
-        document.getElementById('mgmt-team-rtm').value = '';
-        document.getElementById('btn-mgmt-cancel-team').style.display = 'none';
+        setElVal('mgmt-team-edit-id', '');
+        setElVal('mgmt-team-name', '');
+        setElVal('mgmt-team-tag', '');
+        setElVal('mgmt-team-pass', '');
+        setElVal('mgmt-team-purse', '');
+        setElVal('mgmt-team-purse-rem', '');
+        setElVal('mgmt-team-rtm', '');
+        setElDisplay('btn-mgmt-cancel-team', 'none');
         renderAll();
-        showToast('Franchise saved.');
+        showToast('Franchise saved.', 'success');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
     document.getElementById('btn-mgmt-cancel-team')?.addEventListener('click', () => {
-      document.getElementById('mgmt-team-edit-id').value = '';
-      document.getElementById('mgmt-team-name').value = '';
-      document.getElementById('mgmt-team-tag').value = '';
-      document.getElementById('mgmt-team-pass').value = '';
-      document.getElementById('mgmt-team-purse').value = '';
-      document.getElementById('mgmt-team-purse-rem').value = '';
-      document.getElementById('mgmt-team-rtm').value = '';
-      document.getElementById('btn-mgmt-cancel-team').style.display = 'none';
+      setElVal('mgmt-team-edit-id', '');
+      setElVal('mgmt-team-name', '');
+      setElVal('mgmt-team-tag', '');
+      setElVal('mgmt-team-pass', '');
+      setElVal('mgmt-team-purse', '');
+      setElVal('mgmt-team-purse-rem', '');
+      setElVal('mgmt-team-rtm', '');
+      setElDisplay('btn-mgmt-cancel-team', 'none');
     });
 
     document.getElementById('auc-mgmt-teams-list')?.addEventListener('click', async (e) => {
@@ -2329,23 +2603,23 @@
       if (act === 'edit-team') {
         const tm = (currentAuction.teams || []).find((t) => t.id === tid);
         if (!tm) return;
-        document.getElementById('mgmt-team-edit-id').value = tm.id;
-        document.getElementById('mgmt-team-name').value = tm.name || '';
-        document.getElementById('mgmt-team-tag').value = tm.tag || '';
-        document.getElementById('mgmt-team-color').value = tm.color || '#22d3ee';
-        document.getElementById('mgmt-team-pass').value = '';
-        document.getElementById('mgmt-team-purse').value = tm.purseTotal ?? '';
-        document.getElementById('mgmt-team-purse-rem').value = tm.purseRemaining ?? '';
-        document.getElementById('mgmt-team-rtm').value = tm.rtmCardsRemaining ?? '';
-        document.getElementById('btn-mgmt-cancel-team').style.display = 'inline-flex';
+        setElVal('mgmt-team-edit-id', tm.id);
+        setElVal('mgmt-team-name', tm.name || '');
+        setElVal('mgmt-team-tag', tm.tag || '');
+        setElVal('mgmt-team-color', tm.color || '#22d3ee');
+        setElVal('mgmt-team-pass', '');
+        setElVal('mgmt-team-purse', tm.purseTotal ?? '');
+        setElVal('mgmt-team-purse-rem', tm.purseRemaining ?? '');
+        setElVal('mgmt-team-rtm', tm.rtmCardsRemaining ?? '');
+        setElDisplay('btn-mgmt-cancel-team', 'inline-flex');
       } else if (act === 'delete-team') {
         if (!window.confirm('Delete this franchise? Its players will return to the pool.')) return;
         try {
           await apiPostAuction({ action: 'delete-team', auctionId: currentAuction.id, teamId: tid });
           renderAll();
-          showToast('Franchise deleted.');
+          showToast('Franchise deleted.', 'info');
         } catch (err) {
-          showToast(err.message);
+          showToast(err.message, 'error');
         }
       }
     });
@@ -2362,7 +2636,7 @@
         pendingAddPlayerPhoto = '';
         if (inputEl) inputEl.value = '';
         setUploadPreview('mgmt-pl-photo-preview', 'btn-mgmt-pl-photo-clear', '');
-        showToast(err?.message || 'Could not process selected photo.');
+        showToast(err?.message || 'Could not process selected photo.', 'error');
       }
     });
 
@@ -2382,7 +2656,7 @@
         setUploadPreview('edit-pl-photo-preview', 'btn-edit-pl-photo-clear', pendingEditPlayerPhoto);
       } catch (err) {
         if (inputEl) inputEl.value = '';
-        showToast(err?.message || 'Could not process selected photo.');
+        showToast(err?.message || 'Could not process selected photo.', 'error');
       }
     });
 
@@ -2401,48 +2675,48 @@
           action: 'add-players',
           auctionId: currentAuction.id,
           player: {
-            name: document.getElementById('mgmt-pl-name').value.trim(),
-            uid: document.getElementById('mgmt-pl-uid').value.trim(),
-            role: document.getElementById('mgmt-pl-role').value,
-            activeSkill: document.getElementById('mgmt-pl-skill').value.trim(),
-            loadout: document.getElementById('mgmt-pl-loadout').value.trim(),
+            name: document.getElementById('mgmt-pl-name')?.value.trim() || '',
+            uid: document.getElementById('mgmt-pl-uid')?.value.trim() || '',
+            role: document.getElementById('mgmt-pl-role')?.value || 'Flex',
+            activeSkill: document.getElementById('mgmt-pl-skill')?.value.trim() || '',
+            loadout: document.getElementById('mgmt-pl-loadout')?.value.trim() || '',
             photoUrl: pendingAddPlayerPhoto,
-            customBasePrice: document.getElementById('mgmt-pl-base').value,
-            previousTeamId: document.getElementById('mgmt-pl-prev-team').value,
-            previousPrice: document.getElementById('mgmt-pl-prev-price').value
+            customBasePrice: document.getElementById('mgmt-pl-base')?.value || '',
+            previousTeamId: document.getElementById('mgmt-pl-prev-team')?.value || '',
+            previousPrice: document.getElementById('mgmt-pl-prev-price')?.value || ''
           }
         });
-        document.getElementById('mgmt-pl-name').value = '';
-        document.getElementById('mgmt-pl-uid').value = '';
-        document.getElementById('mgmt-pl-skill').value = '';
-        document.getElementById('mgmt-pl-loadout').value = '';
-        document.getElementById('mgmt-pl-base').value = '';
-        document.getElementById('mgmt-pl-prev-price').value = '';
+        setElVal('mgmt-pl-name', '');
+        setElVal('mgmt-pl-uid', '');
+        setElVal('mgmt-pl-skill', '');
+        setElVal('mgmt-pl-loadout', '');
+        setElVal('mgmt-pl-base', '');
+        setElVal('mgmt-pl-prev-price', '');
         pendingAddPlayerPhoto = '';
         const mgmtPhotoIn = document.getElementById('mgmt-pl-photo');
         if (mgmtPhotoIn) mgmtPhotoIn.value = '';
         setUploadPreview('mgmt-pl-photo-preview', 'btn-mgmt-pl-photo-clear', '');
         renderAll();
-        showToast('Player added to auction pool.');
+        showToast('Player added to auction pool.', 'success');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
     document.getElementById('btn-mgmt-import-bulk')?.addEventListener('click', async () => {
       if (!currentAuction) return;
-      const bulkText = document.getElementById('mgmt-pl-bulk').value;
+      const bulkText = document.getElementById('mgmt-pl-bulk')?.value || '';
       try {
         await apiPostAuction({
           action: 'add-players',
           auctionId: currentAuction.id,
           bulkText
         });
-        document.getElementById('mgmt-pl-bulk').value = '';
+        setElVal('mgmt-pl-bulk', '');
         renderAll();
-        showToast('Bulk players imported cleanly.');
+        showToast('Bulk players imported cleanly.', 'success');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
@@ -2450,23 +2724,23 @@
     document.getElementById('btn-save-edit-player')?.addEventListener('click', async () => {
       if (!currentAuction) return;
       const errEl = document.getElementById('edit-player-error');
-      errEl.style.display = 'none';
-      const mode = document.getElementById('edit-pl-action-mode').value;
-      const targetTeamId = document.getElementById('edit-pl-target-team').value;
-      const overridePrice = document.getElementById('edit-pl-override-price').value;
+      if (errEl) errEl.style.display = 'none';
+      const mode = document.getElementById('edit-pl-action-mode')?.value || 'KEEP';
+      const targetTeamId = document.getElementById('edit-pl-target-team')?.value || '';
+      const overridePrice = document.getElementById('edit-pl-override-price')?.value || '';
 
       const payload = {
         action: 'edit-player',
         auctionId: currentAuction.id,
-        playerId: document.getElementById('edit-pl-id').value,
-        name: document.getElementById('edit-pl-name').value.trim(),
-        uid: document.getElementById('edit-pl-uid').value.trim(),
-        role: document.getElementById('edit-pl-role').value,
-        activeSkill: document.getElementById('edit-pl-skill').value.trim(),
-        loadout: document.getElementById('edit-pl-loadout').value.trim(),
-        customBasePrice: document.getElementById('edit-pl-base').value,
-        previousTeamId: document.getElementById('edit-pl-prev-team').value,
-        previousPrice: document.getElementById('edit-pl-prev-price').value
+        playerId: document.getElementById('edit-pl-id')?.value || '',
+        name: document.getElementById('edit-pl-name')?.value.trim() || '',
+        uid: document.getElementById('edit-pl-uid')?.value.trim() || '',
+        role: document.getElementById('edit-pl-role')?.value || 'Flex',
+        activeSkill: document.getElementById('edit-pl-skill')?.value.trim() || '',
+        loadout: document.getElementById('edit-pl-loadout')?.value.trim() || '',
+        customBasePrice: document.getElementById('edit-pl-base')?.value || '',
+        previousTeamId: document.getElementById('edit-pl-prev-team')?.value || '',
+        previousPrice: document.getElementById('edit-pl-prev-price')?.value || ''
       };
 
       if (pendingEditPlayerPhoto !== null) {
@@ -2488,10 +2762,12 @@
         pendingEditPlayerPhoto = null;
         document.getElementById('modal-edit-player')?.classList.remove('show');
         renderAll();
-        showToast('Player updated.');
+        showToast('Player updated.', 'success');
       } catch (err) {
-        errEl.textContent = err.message;
-        errEl.style.display = 'block';
+        if (errEl) {
+          errEl.textContent = err.message;
+          errEl.style.display = 'block';
+        }
       }
     });
 
@@ -2503,19 +2779,19 @@
           action: 'update-config',
           auctionId: currentAuction.id,
           useCplPreset: true,
-          syncTeamsToConfig: document.getElementById('rule-sync-teams').checked
+          syncTeamsToConfig: Boolean(document.getElementById('rule-sync-teams')?.checked)
         });
         rulesFormPopulatedId = '';
         renderAll();
-        showToast('CPL Rulebook Preset loaded (still 100% editable).');
+        showToast('CPL Rulebook Preset loaded (still 100% editable).', 'success');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
     document.getElementById('btn-mgmt-save-rules')?.addEventListener('click', async () => {
       if (!currentAuction) return;
-      const slabLines = document.getElementById('rule-slabs-text').value
+      const slabLines = (document.getElementById('rule-slabs-text')?.value || '')
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean);
@@ -2532,33 +2808,44 @@
         await apiPostAuction({
           action: 'update-config',
           auctionId: currentAuction.id,
-          title: document.getElementById('rule-title').value.trim(),
-          newManagementPassword: document.getElementById('rule-new-mgmt-pass').value,
-          syncTeamsToConfig: document.getElementById('rule-sync-teams').checked,
+          title: document.getElementById('rule-title')?.value.trim() || '',
+          newManagementPassword: document.getElementById('rule-new-mgmt-pass')?.value || '',
+          syncTeamsToConfig: Boolean(document.getElementById('rule-sync-teams')?.checked),
           config: {
             presetName: 'Custom Management Rules',
-            purseCap: document.getElementById('rule-purse-cap').value,
-            squadSize: document.getElementById('rule-squad-size').value,
-            stdBasePrice: document.getElementById('rule-std-base').value,
-            unsoldBasePrice: document.getElementById('rule-unsold-base').value,
-            reservePerSlot: document.getElementById('rule-reserve-slot').value,
-            maxRetentions: document.getElementById('rule-max-retentions').value,
-            maxRtmCards: document.getElementById('rule-max-rtm').value,
-            lotDurationSec: document.getElementById('rule-lot-sec').value,
-            bidIncrementResetSec: document.getElementById('rule-reset-sec').value,
+            purseCap: document.getElementById('rule-purse-cap')?.value,
+            squadSize: document.getElementById('rule-squad-size')?.value,
+            stdBasePrice: document.getElementById('rule-std-base')?.value,
+            unsoldBasePrice: document.getElementById('rule-unsold-base')?.value,
+            reservePerSlot: document.getElementById('rule-reserve-slot')?.value,
+            maxRetentions: document.getElementById('rule-max-retentions')?.value,
+            maxRtmCards: document.getElementById('rule-max-rtm')?.value,
+            lotDurationSec: document.getElementById('rule-lot-sec')?.value,
+            bidIncrementResetSec: document.getElementById('rule-reset-sec')?.value,
             bidSlabs
           }
         });
-        document.getElementById('rule-new-mgmt-pass').value = '';
+        setElVal('rule-new-mgmt-pass', '');
         rulesFormPopulatedId = '';
         renderAll();
-        showToast('Auction pricing & rules saved.');
+        showToast('Auction pricing & rules saved.', 'success');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 
-    // Live Voice Room Event Listeners
+    // Live Voice Room Event Listeners + Display Name Persistence
+    const voiceNameInput = document.getElementById('input-voice-name');
+    if (voiceNameInput) {
+      const savedVoiceName = loadSavedVoiceName();
+      if (savedVoiceName && !voiceNameInput.value) {
+        voiceNameInput.value = savedVoiceName;
+      }
+      voiceNameInput.addEventListener('input', () => {
+        saveVoiceName(voiceNameInput.value);
+      });
+    }
+
     document.getElementById('btn-header-voice-jump')?.addEventListener('click', () => {
       const panel = document.getElementById('auc-voice-panel');
       if (panel) {
@@ -2614,9 +2901,9 @@
           targetPeerId
         });
         await syncVoiceRoom(false);
-        showToast('Participant removed from voice room.');
+        showToast('Participant removed from voice room.', 'info');
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, 'error');
       }
     });
 

@@ -18,6 +18,7 @@
 </head>
 
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
   <header class="anime-header" id="main-navbar">
     <div class="nav-container">
       <div class="brand-logo" id="btn-nav-brand" role="button" tabindex="0" aria-label="Vortex Esports Home">
@@ -32,16 +33,16 @@
 
       <!-- DESKTOP NAVIGATION TABS -->
       <nav class="main-nav desktop-only-nav" aria-label="Primary Navigation">
-        <button class="nav-link active" id="nav-landing">
-          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <button type="button" class="nav-link active" id="nav-landing" aria-current="page">
+          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
           ARENAS
         </button>
-        <button class="nav-link" id="nav-create">
-          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        <button type="button" class="nav-link" id="nav-create">
+          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
           CREATE
         </button>
-        <button class="nav-link" id="nav-manage">
-          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+        <button type="button" class="nav-link" id="nav-manage">
+          <svg class="nav-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
           TOURNAMENTS
         </button>
       </nav>
@@ -59,10 +60,10 @@
           <span>GUEST</span>
         </span>
 
-        <button class="theme-toggle-btn desktop-only" id="btn-theme-toggle" title="Switch Light / Dark Surface">LIGHT</button>
+        <button type="button" class="theme-toggle-btn desktop-only" id="btn-theme-toggle" title="Switch Light / Dark Surface">LIGHT</button>
 
-        <button class="btn-auth-pill" id="btn-open-auth">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        <button type="button" class="btn-auth-pill" id="btn-open-auth">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
           MOBILE OTP SIGN IN
         </button>
 
@@ -75,13 +76,13 @@
             </span>
             <span class="user-role-pill player" id="display-user-role-badge">PLAYER</span>
           </button>
-          <button class="btn-logout" id="btn-logout-act" title="Sign Out" aria-label="Sign Out">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <button type="button" class="btn-logout" id="btn-logout-act" title="Sign Out" aria-label="Sign Out">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
           </button>
         </div>
 
         <!-- MOBILE HAMBURGER TOGGLE -->
-        <button class="btn-mobile-toggle mobile-only" id="btn-mobile-menu-toggle" aria-label="Toggle Mobile Menu">
+        <button type="button" class="btn-mobile-toggle mobile-only" id="btn-mobile-menu-toggle" aria-label="Toggle Mobile Menu" aria-expanded="false" aria-controls="mobile-nav-drawer">
           <span class="hamburger-bar"></span>
           <span class="hamburger-bar"></span>
           <span class="hamburger-bar"></span>
@@ -101,9 +102,9 @@
         </div>
 
         <div class="mobile-drawer-links">
-          <button class="mobile-drawer-link active" id="mob-nav-landing">
+          <button type="button" class="mobile-drawer-link active" id="mob-nav-landing" aria-current="page">
             <span class="mob-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
             </span>
             <div class="mob-text">
               <strong>ARENA DIRECTORY</strong>
@@ -111,9 +112,9 @@
             </div>
             <span class="mob-arrow">→</span>
           </button>
-          <button class="mobile-drawer-link" id="mob-nav-create">
+          <button type="button" class="mobile-drawer-link" id="mob-nav-create">
             <span class="mob-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
             </span>
             <div class="mob-text">
               <strong>CREATE TOURNAMENT</strong>
@@ -121,9 +122,9 @@
             </div>
             <span class="mob-arrow">→</span>
           </button>
-          <button class="mobile-drawer-link" id="mob-nav-manage">
+          <button type="button" class="mobile-drawer-link" id="mob-nav-manage">
             <span class="mob-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
             </span>
             <div class="mob-text">
               <strong>TOURNAMENTS & STANDINGS</strong>
@@ -133,7 +134,7 @@
           </button>
         </div>
         <div class="mobile-drawer-footer">
-          <button class="btn-secondary-sm" id="mob-btn-theme-toggle" style="width:100%; justify-content:center; padding:10px;">
+          <button type="button" class="btn-secondary-sm" id="mob-btn-theme-toggle" style="width:100%; justify-content:center; padding:10px;">
             SWITCH TO LIGHT THEME
           </button>
         </div>
@@ -141,18 +142,15 @@
     </div>
   </header>
 
-  <main class="app-viewport">
+  <main id="main-content" class="app-viewport">
     <!-- ==================== LANDING VIEW ==================== -->
     <section class="view-section active" id="view-landing">
       <div class="hero-official-container">
         <div class="hero-left-col">
-          <div class="hero-pill-badge">
-            <span class="badge-live-radar"></span>
-            <span class="badge-text">GLOBAL ESPORTS COMPETITION ENGINE</span>
-          </div>
+          <div class="hero-eyebrow">VORTEX COMPETITION PLATFORM</div>
           <h1 class="hero-headline-modern">
             COMPETE.<br>
-            <span class="headline-gradient">OPERATE.</span><br>
+            <span class="headline-accent">OPERATE.</span><br>
             DOMINATE.
           </h1>
           <p class="hero-desc-modern">
@@ -160,9 +158,9 @@
           </p>
 
           <div class="hero-action-buttons-group">
-            <button class="btn-hero-primary" id="card-act-create">
+            <button type="button" class="btn-hero-primary" id="card-act-create">
               <span class="btn-hero-icon" id="hero-primary-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
               </span>
               <div class="btn-hero-text">
                 <strong id="hero-primary-title">CREATE TOURNAMENT</strong>
@@ -170,9 +168,9 @@
               </div>
               <span class="btn-hero-arrow">→</span>
             </button>
-            <button class="btn-hero-secondary" id="card-act-manage">
+            <button type="button" class="btn-hero-secondary" id="card-act-manage">
               <span class="btn-hero-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
               </span>
               <div class="btn-hero-text">
                 <strong id="hero-secondary-title">BROWSE ARENAS</strong>
@@ -202,26 +200,29 @@
           <div class="hero-showcase-frame">
             <div class="hero-glow-backdrop"></div>
             <img src="assets/hero-character.png" alt="Vortex Competitive Operator" class="hero-3d-character">
-            <div class="floating-chip chip-top-right">
-              <span class="chip-dot cyan"></span>
-              <div>
-                <strong>Verified OTP Access</strong>
-                <small>Role-Enforced Sessions</small>
-              </div>
+          </div>
+        </div>
+
+        <div class="hero-capabilities-bar">
+          <div class="hero-cap-item">
+            <span class="chip-dot cyan" aria-hidden="true"></span>
+            <div class="hero-cap-text">
+              <strong>Verified OTP Access</strong>
+              <small>Role-Enforced Sessions</small>
             </div>
-            <div class="floating-chip chip-bottom-left">
-              <span class="chip-dot gold"></span>
-              <div>
-                <strong>Auto UTR Reconciliation</strong>
-                <small>NPCI & Bank Alert Match</small>
-              </div>
+          </div>
+          <div class="hero-cap-item">
+            <span class="chip-dot gold" aria-hidden="true"></span>
+            <div class="hero-cap-text">
+              <strong>Auto UTR Reconciliation</strong>
+              <small>NPCI &amp; Bank Alert Match</small>
             </div>
-            <div class="floating-chip chip-bottom-right">
-              <span class="chip-dot emerald"></span>
-              <div>
-                <strong>Instant Standings</strong>
-                <small>1080p Broadcast Graphics</small>
-              </div>
+          </div>
+          <div class="hero-cap-item">
+            <span class="chip-dot emerald" aria-hidden="true"></span>
+            <div class="hero-cap-text">
+              <strong>Instant Standings</strong>
+              <small>1080p Broadcast Graphics</small>
             </div>
           </div>
         </div>
@@ -234,20 +235,20 @@
             <h2 class="section-title">FEATURED ACTIVE ARENAS</h2>
             <p class="section-sub">Filter live competitions by entry type, status, game, or map rotation.</p>
           </div>
-          <button class="btn-link-action" id="btn-landing-view-all">ALL TOURNAMENTS →</button>
+          <button type="button" class="btn-link-action" id="btn-landing-view-all">ALL TOURNAMENTS →</button>
         </div>
 
         <div class="arena-explorer-bar" id="landing-explorer-bar">
           <div class="explorer-search-wrap">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="search" class="explorer-search-input" id="arena-search-input" placeholder="Search tournaments, games (Free Fire, BGMI), or maps...">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" class="explorer-search-input" id="arena-search-input" placeholder="Search tournaments, games (Free Fire, BGMI), or maps... (Press /)" aria-label="Search tournaments, games, or maps" aria-keyshortcuts="/">
           </div>
           <div class="explorer-filter-pills" id="arena-filter-pills">
-            <button type="button" class="filter-pill active" data-arena-filter="all">All</button>
-            <button type="button" class="filter-pill" data-arena-filter="live">Live</button>
-            <button type="button" class="filter-pill" data-arena-filter="free">Free Entry</button>
-            <button type="button" class="filter-pill" data-arena-filter="paid">Paid Entry</button>
-            <button type="button" class="filter-pill" data-arena-filter="mine" id="filter-pill-mine" style="display:none;">Hosted by Me</button>
+            <button type="button" class="filter-pill active" data-arena-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="filter-pill" data-arena-filter="live" aria-pressed="false">Live</button>
+            <button type="button" class="filter-pill" data-arena-filter="free" aria-pressed="false">Free Entry</button>
+            <button type="button" class="filter-pill" data-arena-filter="paid" aria-pressed="false">Paid Entry</button>
+            <button type="button" class="filter-pill" data-arena-filter="mine" id="filter-pill-mine" style="display:none;" aria-pressed="false">Hosted by Me</button>
           </div>
         </div>
 
@@ -822,14 +823,14 @@
   </main>
 
   <!-- ==================== MOBILE OTP & PROFILE ONBOARDING MODAL ==================== -->
-  <div class="modal-overlay" id="modal-auth">
+  <div class="modal-overlay" id="modal-auth" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
     <div class="modal-content" style="max-width:480px;">
       <div class="modal-header">
         <div>
           <h3 class="modal-title" id="auth-modal-title">MOBILE OTP SIGN IN</h3>
           <p class="modal-sub-desc" style="margin-bottom:0;" id="auth-modal-subtitle">Passwordless 6-digit SMS verification</p>
         </div>
-        <button class="btn-close-modal" id="btn-close-auth-modal" aria-label="Close">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-auth-modal" aria-label="Close">✕</button>
       </div>
 
       <div class="modal-body">
@@ -850,7 +851,7 @@
             <span class="form-hint">10-digit numbers default to +91. International numbers include country code (e.g. +14155550100).</span>
           </div>
           <div class="security-assurance-note">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             <span>Encrypted HMAC-hashed OTP • No password stored • Rate-limit protected</span>
           </div>
         </div>
@@ -928,21 +929,21 @@
       </div>
 
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-auth">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-submit-auth">SEND OTP →</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-auth">CANCEL</button>
+        <button type="button" class="btn-action-primary-sm" id="btn-submit-auth">SEND OTP →</button>
       </div>
     </div>
   </div>
 
   <!-- ==================== USER ACCOUNT & PROFILE MODAL ==================== -->
-  <div class="modal-overlay" id="modal-account-profile">
+  <div class="modal-overlay" id="modal-account-profile" role="dialog" aria-modal="true" aria-label="Account & Status">
     <div class="modal-content" style="max-width:460px;">
       <div class="modal-header">
         <div>
           <h3 class="modal-title">ACCOUNT & STATUS</h3>
           <p class="modal-sub-desc" style="margin-bottom:0;">Verified Mobile Profile & Role Permissions</p>
         </div>
-        <button class="btn-close-modal" id="btn-close-account-modal" aria-label="Close">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-account-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="account-status-summary">
@@ -978,21 +979,21 @@
         <p class="form-hint" id="acc-role-permissions-note">Role permissions are enforced server-side and locked after onboarding.</p>
       </div>
       <div class="modal-footer" style="justify-content:space-between;">
-        <button class="btn-row-del" id="btn-acc-logout">SIGN OUT</button>
+        <button type="button" class="btn-row-del" id="btn-acc-logout">SIGN OUT</button>
         <div style="display:flex; gap:10px;">
-          <button class="btn-secondary-sm" id="btn-cancel-account-modal">CLOSE</button>
-          <button class="btn-action-primary-sm" id="btn-save-account-profile">SAVE PROFILE</button>
+          <button type="button" class="btn-secondary-sm" id="btn-cancel-account-modal">CLOSE</button>
+          <button type="button" class="btn-action-primary-sm" id="btn-save-account-profile">SAVE PROFILE</button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- TEAM EDIT MODAL -->
-  <div class="modal-overlay" id="modal-team-edit">
+  <div class="modal-overlay" id="modal-team-edit" role="dialog" aria-modal="true" aria-labelledby="modal-team-title">
     <div class="modal-content">
       <div class="modal-header">
         <h3 class="modal-title" id="modal-team-title">EDIT SQUAD DETAILS</h3>
-        <button class="btn-close-modal" id="btn-close-team-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-team-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="edit-team-idx" value="-1">
@@ -1022,18 +1023,18 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-team">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-save-team">SAVE SQUAD</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-team">CANCEL</button>
+        <button type="button" class="btn-action-primary-sm" id="btn-save-team">SAVE SQUAD</button>
       </div>
     </div>
   </div>
 
   <!-- CREATE POOL MODAL -->
-  <div class="modal-overlay" id="modal-create-pool">
+  <div class="modal-overlay" id="modal-create-pool" role="dialog" aria-modal="true" aria-label="Create Tournament Pool or Group">
     <div class="modal-content" style="max-width:480px;">
       <div class="modal-header">
         <h3 class="modal-title">CREATE TOURNAMENT POOL / GROUP</h3>
-        <button class="btn-close-modal" id="btn-close-pool-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-pool-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -1059,18 +1060,18 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-pool">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-submit-create-pool">CREATE POOL →</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-pool">CANCEL</button>
+        <button type="button" class="btn-action-primary-sm" id="btn-submit-create-pool">CREATE POOL →</button>
       </div>
     </div>
   </div>
 
   <!-- MOVE / ASSIGN SQUAD TO POOL MODAL -->
-  <div class="modal-overlay" id="modal-move-squad-pool">
+  <div class="modal-overlay" id="modal-move-squad-pool" role="dialog" aria-modal="true" aria-label="Assign Squad to Pool">
     <div class="modal-content" style="max-width:440px;">
       <div class="modal-header">
         <h3 class="modal-title">ASSIGN SQUAD TO POOL</h3>
-        <button class="btn-close-modal" id="btn-close-move-pool-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-move-pool-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="move-pool-team-idx" value="-1">
@@ -1083,18 +1084,18 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-move-pool">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-confirm-move-pool">CONFIRM →</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-move-pool">CANCEL</button>
+        <button type="button" class="btn-action-primary-sm" id="btn-confirm-move-pool">CONFIRM →</button>
       </div>
     </div>
   </div>
 
   <!-- PLAYER EDIT MODAL -->
-  <div class="modal-overlay" id="modal-player-edit">
+  <div class="modal-overlay" id="modal-player-edit" role="dialog" aria-modal="true" aria-labelledby="modal-player-title">
     <div class="modal-content">
       <div class="modal-header">
         <h3 class="modal-title" id="modal-player-title">EDIT PLAYER ROSTER</h3>
-        <button class="btn-close-modal" id="btn-close-player-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-player-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="edit-player-team-idx" value="0">
@@ -1119,18 +1120,18 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-player">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-save-player">SAVE PLAYER</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-player">CANCEL</button>
+        <button type="button" class="btn-action-primary-sm" id="btn-save-player">SAVE PLAYER</button>
       </div>
     </div>
   </div>
 
   <!-- MATCH SCHEDULE MODAL -->
-  <div class="modal-overlay" id="modal-match-edit">
+  <div class="modal-overlay" id="modal-match-edit" role="dialog" aria-modal="true" aria-label="Schedule Custom Match">
     <div class="modal-content">
       <div class="modal-header">
         <h3 class="modal-title">SCHEDULE CUSTOM MATCH</h3>
-        <button class="btn-close-modal" id="btn-close-match-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-match-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="form-row-2">
@@ -1173,38 +1174,38 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-match">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-save-match">SCHEDULE MATCH</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-match">CANCEL</button>
+        <button type="button" class="btn-action-primary-sm" id="btn-save-match">SCHEDULE MATCH</button>
       </div>
     </div>
   </div>
 
   <!-- REVERT STANDINGS MODAL -->
-  <div class="modal-overlay" id="modal-revert-standings">
+  <div class="modal-overlay" id="modal-revert-standings" role="dialog" aria-modal="true" aria-label="Revert Standings to Checkpoint">
     <div class="modal-content">
       <div class="modal-header">
         <h3 class="modal-title">REVERT STANDINGS TO CHECKPOINT</h3>
-        <button class="btn-close-modal" id="btn-close-revert-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-revert-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <p class="modal-sub-desc">Select a saved checkpoint snapshot to restore points and standings:</p>
         <div class="checkpoints-list" id="revert-checkpoints-list"></div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-revert">CLOSE</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-revert">CLOSE</button>
       </div>
     </div>
   </div>
 
   <!-- TEAM MATCH SCORES MODAL -->
-  <div class="modal-overlay" id="modal-team-matches-edit">
+  <div class="modal-overlay" id="modal-team-matches-edit" role="dialog" aria-modal="true" aria-labelledby="modal-team-matches-title">
     <div class="modal-content" style="max-width:780px;">
       <div class="modal-header">
         <div>
           <h3 class="modal-title" id="modal-team-matches-title">EDIT MATCH SCORES FOR SQUAD</h3>
           <p class="modal-sub-desc" style="margin-bottom:0;">Modify placement rank, kills, bonus, and penalty across scheduled matches.</p>
         </div>
-        <button class="btn-close-modal" id="btn-close-team-matches-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-team-matches-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="custom-table-wrapper" style="max-height:340px; overflow-y:auto; margin-bottom:12px;">
@@ -1226,21 +1227,21 @@
         <div class="team-modal-summary-strip" id="team-modal-stats-summary"></div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-team-matches">CANCEL</button>
-        <button class="btn-action-primary-sm" id="btn-save-team-matches">SAVE & RECALCULATE</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-team-matches">CANCEL</button>
+        <button type="button" class="btn-action-primary-sm" id="btn-save-team-matches">SAVE & RECALCULATE</button>
       </div>
     </div>
   </div>
 
   <!-- SQUAD REGISTRATION MODAL -->
-  <div class="modal-overlay" id="modal-squad-registration">
+  <div class="modal-overlay" id="modal-squad-registration" role="dialog" aria-modal="true" aria-label="Tournament Squad Registration">
     <div class="modal-content" style="max-width:620px;">
       <div class="modal-header">
         <div>
           <h3 class="modal-title">TOURNAMENT SQUAD REGISTRATION</h3>
           <p class="modal-sub-desc" style="margin-bottom:0;" id="reg-modal-tourney-title">Register your squad roster</p>
         </div>
-        <button class="btn-close-modal" id="btn-close-reg-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-reg-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body" style="max-height:75vh; overflow-y:auto;">
         <input type="hidden" id="reg-target-tourney-id" value="1">
@@ -1356,14 +1357,14 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-reg">CANCEL</button>
-        <button class="btn-action-primary" id="btn-submit-registration">CONFIRM REGISTRATION</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-reg">CANCEL</button>
+        <button type="button" class="btn-action-primary" id="btn-submit-registration">CONFIRM REGISTRATION</button>
       </div>
     </div>
   </div>
 
   <!-- REGISTRATION SUCCESS MODAL -->
-  <div class="modal-overlay" id="modal-registration-success">
+  <div class="modal-overlay" id="modal-registration-success" role="dialog" aria-modal="true" aria-labelledby="succ-modal-heading">
     <div class="modal-content" style="max-width:520px; text-align:center;">
       <div class="modal-body" style="padding:28px 24px;">
         <div id="succ-modal-emoji" class="succ-check-badge">✓</div>
@@ -1384,7 +1385,7 @@
             Checking verified bank/UPI alert records for UTR <strong id="succ-pay-utr-display" style="color:#f59e0b;">-</strong>...
           </div>
           <div id="succ-pay-actions-row" style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button class="btn-action-primary-sm" id="btn-recheck-payment-now">RE-CHECK PAYMENT</button>
+            <button type="button" class="btn-action-primary-sm" id="btn-recheck-payment-now">RE-CHECK PAYMENT</button>
             <span id="succ-pay-timer-txt" style="font-size:11px; color:#94a3b8;">Auto-polling active...</span>
           </div>
         </div>
@@ -1401,38 +1402,38 @@
           <a href="#" target="_blank" rel="noopener noreferrer" class="btn-action-primary" id="succ-btn-whatsapp" style="background:#16a34a; text-decoration:none; display:none;">JOIN WHATSAPP GROUP</a>
           <a href="#" target="_blank" rel="noopener noreferrer" class="btn-action-primary" id="succ-btn-discord" style="background:#4f46e5; text-decoration:none; display:none;">JOIN DISCORD SERVER</a>
         </div>
-        <button class="btn-secondary-sm" id="btn-close-succ-modal" style="width:100%;">VIEW TOURNAMENT STANDINGS →</button>
+        <button type="button" class="btn-secondary-sm" id="btn-close-succ-modal" style="width:100%;">VIEW TOURNAMENT STANDINGS →</button>
       </div>
     </div>
   </div>
 
   <!-- SHARE MODAL -->
-  <div class="modal-overlay" id="modal-share-tourney">
+  <div class="modal-overlay" id="modal-share-tourney" role="dialog" aria-modal="true" aria-label="Share Tournament Link">
     <div class="modal-content" style="max-width:500px;">
       <div class="modal-header">
         <h3 class="modal-title">SHARE TOURNAMENT LINK</h3>
-        <button class="btn-close-modal" id="btn-close-share-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-share-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <p class="modal-sub-desc">Share this direct link with squad captains and players:</p>
         <div style="display:flex; gap:8px; margin-bottom:16px;">
           <input type="text" class="form-input" id="share-link-input" readonly style="font-family:monospace; font-size:12px; color:#22d3ee;">
-          <button class="btn-action-primary-sm" id="btn-copy-share-link" style="white-space:nowrap;">COPY</button>
+          <button type="button" class="btn-action-primary-sm" id="btn-copy-share-link" style="white-space:nowrap;">COPY</button>
         </div>
         <div style="display:flex; flex-direction:column; gap:10px;">
           <a href="#" target="_blank" rel="noopener noreferrer" class="btn-action-primary" id="share-btn-wa" style="background:#16a34a; text-decoration:none; text-align:center;">SHARE ON WHATSAPP</a>
-          <button class="btn-secondary-sm" id="btn-native-share" style="display:none; width:100%;">DEVICE SHARE</button>
+          <button type="button" class="btn-secondary-sm" id="btn-native-share" style="display:none; width:100%;">DEVICE SHARE</button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- DELETE CONFIRMATION MODAL -->
-  <div class="modal-overlay" id="modal-delete-confirm">
+  <div class="modal-overlay" id="modal-delete-confirm" role="dialog" aria-modal="true" aria-label="Delete Tournament">
     <div class="modal-content" style="max-width:460px;">
       <div class="modal-header">
         <h3 class="modal-title" style="color:#f43f5e;">DELETE TOURNAMENT</h3>
-        <button class="btn-close-modal" id="btn-close-del-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-del-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <p style="font-size:14px; color:#cbd5e1; line-height:1.5; margin-bottom:16px;">
@@ -1443,21 +1444,21 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary-sm" id="btn-cancel-del">CANCEL</button>
-        <button class="btn-row-del" id="btn-confirm-delete-tourney" style="padding:10px 18px; font-size:12px;">DELETE PERMANENTLY</button>
+        <button type="button" class="btn-secondary-sm" id="btn-cancel-del">CANCEL</button>
+        <button type="button" class="btn-row-del" id="btn-confirm-delete-tourney" style="padding:10px 18px; font-size:12px;">DELETE PERMANENTLY</button>
       </div>
     </div>
   </div>
 
   <!-- PAYMENT RECEIPT PROOF MODAL -->
-  <div class="modal-overlay" id="modal-view-receipt">
+  <div class="modal-overlay" id="modal-view-receipt" role="dialog" aria-modal="true" aria-labelledby="receipt-modal-title">
     <div class="modal-content" style="max-width:480px;">
       <div class="modal-header">
         <div>
           <h3 class="modal-title" id="receipt-modal-title">PAYMENT RECEIPT PROOF</h3>
           <p class="modal-sub-desc" id="receipt-modal-sub" style="margin-bottom:0;">Uploaded by Captain</p>
         </div>
-        <button class="btn-close-modal" id="btn-close-receipt-modal">✕</button>
+        <button type="button" class="btn-close-modal" id="btn-close-receipt-modal" aria-label="Close">✕</button>
       </div>
       <div class="modal-body" style="padding:16px; text-align:center;">
         <div class="receipt-img-frame">
@@ -1468,7 +1469,7 @@
             <div style="font-size:10px; color:#94a3b8;">SUBMITTED UTR</div>
             <code id="receipt-modal-utr" style="font-size:14px; font-weight:800; color:#f59e0b;">-</code>
           </div>
-          <button class="btn-action-primary-sm" id="btn-receipt-approve-now">APPROVE SQUAD</button>
+          <button type="button" class="btn-action-primary-sm" id="btn-receipt-approve-now">APPROVE SQUAD</button>
         </div>
       </div>
     </div>
@@ -1476,33 +1477,33 @@
 
   <!-- MOBILE BOTTOM APP NAVIGATION BAR -->
   <nav class="mobile-bottom-nav mobile-only" id="mobile-bottom-nav" aria-label="Mobile Navigation">
-    <button class="bottom-nav-item active" id="bnav-home">
+    <button type="button" class="bottom-nav-item active" id="bnav-home" aria-current="page">
       <span class="bnav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
       </span>
       <span class="bnav-label">Arenas</span>
     </button>
-    <button class="bottom-nav-item" id="bnav-create">
+    <button type="button" class="bottom-nav-item" id="bnav-create">
       <span class="bnav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
       </span>
       <span class="bnav-label">Create</span>
     </button>
-    <button class="bottom-nav-item" id="bnav-manage">
+    <button type="button" class="bottom-nav-item" id="bnav-manage">
       <span class="bnav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
       </span>
       <span class="bnav-label">Tournaments</span>
     </button>
-    <button class="bottom-nav-item" id="bnav-account">
+    <button type="button" class="bottom-nav-item" id="bnav-account">
       <span class="bnav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
       </span>
       <span class="bnav-label" id="bnav-account-label">Account</span>
     </button>
   </nav>
 
-  <div class="toast-container" id="toast-container"></div>
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
   <script src="app.js"></script>
 </body>
 

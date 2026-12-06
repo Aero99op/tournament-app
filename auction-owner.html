@@ -210,7 +210,7 @@
             <div class="auc-rtm-controls" id="auc-rtm-controls"></div>
           </div>
 
-          <div class="auc-event-strip" id="auc-last-event-msg">
+          <div class="auc-event-strip" id="auc-last-event-msg" aria-live="polite">
             Claim your franchise using its Team Password to unlock live bidding.
           </div>
 
@@ -232,7 +232,12 @@
             </div>
 
             <div class="auc-owner-action-row">
-              <button type="button" class="auc-btn-bid-primary" id="btn-place-bid">PLACE BID</button>
+              <button type="button" class="auc-btn-bid-primary" id="btn-place-bid"><span id="btn-place-bid-label">PLACE BID</span><kbd class="auc-kbd-hint" aria-hidden="true">B</kbd></button>
+              <div class="auc-quick-bid-chips" role="group" aria-label="Quick Jump Bid">
+                <button type="button" class="auc-quick-chip" data-quick-bid-add="1000">+1K</button>
+                <button type="button" class="auc-quick-chip" data-quick-bid-add="2000">+2K</button>
+                <button type="button" class="auc-quick-chip" data-quick-bid-add="5000">+5K</button>
+              </div>
               <div class="auc-custom-bid-box">
                 <input type="number" class="auc-input auc-custom-bid-input" id="input-custom-bid" placeholder="Custom PTS" inputmode="numeric" aria-label="Custom Bid Amount">
                 <button type="button" class="auc-btn-gold" id="btn-place-custom-bid">CUSTOM BID</button>
@@ -302,10 +307,13 @@
             <h2>Auction Pool &amp; Transaction Ledger</h2>
             <p>Upcoming players, sold acquisitions, and automatic Unsold Pool re-entry list.</p>
           </div>
-          <div class="auc-pool-tabs" id="auc-pool-tabs">
-            <button type="button" class="auc-tab-btn active" data-pool-tab="QUEUE">Upcoming Queue (<span id="cnt-queue">0</span>)</button>
-            <button type="button" class="auc-tab-btn" data-pool-tab="UNSOLD">Unsold List (<span id="cnt-unsold">0</span>)</button>
-            <button type="button" class="auc-tab-btn" data-pool-tab="SOLD">Sold &amp; Retained (<span id="cnt-sold">0</span>)</button>
+          <div class="auc-pool-toolbar">
+            <input type="search" class="auc-input auc-pool-search" id="auc-pool-search" placeholder="Search player, UID, role, skill, loadout, or team..." aria-label="Search auction pool">
+            <div class="auc-pool-tabs" id="auc-pool-tabs">
+              <button type="button" class="auc-tab-btn active" data-pool-tab="QUEUE">Upcoming Queue (<span id="cnt-queue">0</span>)</button>
+              <button type="button" class="auc-tab-btn" data-pool-tab="UNSOLD">Unsold List (<span id="cnt-unsold">0</span>)</button>
+              <button type="button" class="auc-tab-btn" data-pool-tab="SOLD">Sold &amp; Retained (<span id="cnt-sold">0</span>)</button>
+            </div>
           </div>
         </div>
         <div class="auc-table-wrap">
@@ -327,14 +335,14 @@
   </main>
 
   <!-- MODAL: OWNER TEAM CLAIM -->
-  <div class="auc-modal-overlay" id="modal-owner-auth">
+  <div class="auc-modal-overlay" id="modal-owner-auth" role="dialog" aria-modal="true" aria-labelledby="modal-owner-auth-title">
     <div class="auc-modal">
       <div class="auc-modal-head">
         <div>
-          <h3>Claim Team as Owner</h3>
+          <h3 id="modal-owner-auth-title">Claim Team as Owner</h3>
           <p>Select your franchise and enter its Management-assigned Owner Password</p>
         </div>
-        <button type="button" class="auc-modal-close" id="btn-close-owner-modal">&times;</button>
+        <button type="button" class="auc-modal-close" id="btn-close-owner-modal" aria-label="Close modal">&times;</button>
       </div>
       <div class="auc-modal-body">
         <div class="auc-form-group">
@@ -354,7 +362,7 @@
     </div>
   </div>
 
-  <div class="auc-toast-container" id="auc-toast-container"></div>
+  <div class="auc-toast-container" id="auc-toast-container" aria-live="polite" aria-atomic="false"></div>
   <script src="auction.js"></script>
 </body>
 

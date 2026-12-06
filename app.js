@@ -40,6 +40,7 @@ let activeArenaSearch = "";
 let tournamentsDb = [];
 let currentActiveRegTrCode = "";
 let isCloudSyncLive = false;
+let isInitialCloudLoading = true;
 let backgroundPollTimer = null;
 
 function isOrganizer() {
@@ -183,6 +184,12 @@ function updateHeaderAuthUI() {
     filterMinePill.style.display = org ? "inline-flex" : "none";
     if (!org && activeArenaFilter === "mine") {
       activeArenaFilter = "all";
+      document.querySelectorAll("#arena-filter-pills .filter-pill").forEach(p => {
+        const filterVal = p.getAttribute("data-arena-filter") || p.getAttribute("data-filter");
+        const isAll = filterVal === "all";
+        p.classList.toggle("active", isAll);
+        p.setAttribute("aria-pressed", isAll ? "true" : "false");
+      });
     }
   }
 
@@ -456,6 +463,7 @@ async function fetchTournamentsFromSupabase(silent = false) {
     const payload = await apiRes.json();
     if (Array.isArray(payload.tournaments)) {
       tournamentsDb = payload.tournaments.map(row => parseSupabaseRow(row));
+      isInitialCloudLoading = false;
       saveStateToStorage(false);
       renderLandingFeatured();
       renderManageList();
@@ -474,6 +482,12 @@ async function fetchTournamentsFromSupabase(silent = false) {
     if (!silent) {
       console.warn("Cloud sync error:", err);
       updateSyncStatus("offline", "OFFLINE");
+    }
+  } finally {
+    if (isInitialCloudLoading) {
+      isInitialCloudLoading = false;
+      renderLandingFeatured();
+      renderManageList();
     }
   }
 }
@@ -567,19 +581,84 @@ function loadStateFromStorage() {
 }
 
 let toastTimer = null;
-function showToast(message) {
+let toastHideTimer = null;
+
+function dismissToast(immediate = false) {
   const container = document.getElementById("toast-container");
   if (!container) return;
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastHideTimer) {
+    clearTimeout(toastHideTimer);
+    toastHideTimer = null;
+  }
+  if (immediate) {
+    container.style.display = "none";
+    container.innerHTML = "";
+    return;
+  }
+  const currentItem = container.querySelector(".toast-item");
+  if (currentItem) {
+    currentItem.classList.add("is-leaving");
+    toastHideTimer = setTimeout(() => {
+      container.style.display = "none";
+      container.innerHTML = "";
+    }, 180);
+  } else {
+    container.style.display = "none";
+    container.innerHTML = "";
+  }
+}
+
+function showToast(message, type) {
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+  const msgText = String(message ?? "");
+
+  let resolvedType = "info";
+  if (type === "success" || type === "error" || type === "info") {
+    resolvedType = type;
+  } else if (type === undefined || type === null || type === "") {
+    if (/(\berror\b|\bfailed\b|\bfailure\b|\bdenied\b|\brejected\b|\binvalid\b|\bnot found\b|\bduplicate\b|\bcannot\b|\bcould not\b|\bunable\b|\bmust be\b|(?:registration|roster)[^.!?\n]*closed|⛔|⚠️|❌)/i.test(msgText)) {
+      resolvedType = "error";
+    }
+  }
+
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastHideTimer) {
+    clearTimeout(toastHideTimer);
+    toastHideTimer = null;
+  }
+
   container.innerHTML = "";
   const item = document.createElement("div");
-  item.className = "toast-item";
-  item.textContent = String(message ?? "");
+  item.className = "toast-item is-" + resolvedType;
+  item.setAttribute("role", resolvedType === "error" ? "alert" : "status");
+
+  const msgSpan = document.createElement("span");
+  msgSpan.className = "toast-msg";
+  msgSpan.textContent = msgText;
+  item.appendChild(msgSpan);
+
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
+  dismissBtn.className = "toast-dismiss-btn";
+  dismissBtn.setAttribute("aria-label", "Dismiss notification");
+  dismissBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+  dismissBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    dismissToast(true);
+  });
+  item.appendChild(dismissBtn);
+
   container.appendChild(item);
-  container.style.display = 'block';
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(function() {
-    container.style.display = 'none';
-  }, 3000);
+  container.style.display = "block";
+  toastTimer = setTimeout(() => dismissToast(false), resolvedType === "error" ? 4500 : 3200);
 }
 
 function getActiveTourney() {
@@ -594,6 +673,21 @@ function getActiveTourney() {
   return tournamentsDb[0];
 }
 
+function closeMobileDrawer(restoreFocus = false) {
+  const drawer = document.getElementById("mobile-nav-drawer");
+  const toggleBtn = document.getElementById("btn-mobile-menu-toggle");
+  const wasOpen = Boolean(drawer && drawer.classList.contains("show"));
+  if (drawer) drawer.classList.remove("show");
+  if (toggleBtn) {
+    toggleBtn.classList.remove("open");
+    toggleBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus && wasOpen) {
+      toggleBtn.focus();
+    }
+  }
+  return wasOpen;
+}
+
 function switchView(targetId) {
   currentView = targetId;
   const views = ["view-landing", "view-create", "view-manage", "view-workspace"];
@@ -605,19 +699,17 @@ function switchView(targetId) {
     }
   });
 
-  // Desktop Nav tabs
-  ["nav-landing", "nav-create", "nav-manage"].forEach(id => {
-    document.getElementById(id)?.classList.remove('active');
-  });
-
-  // Mobile Drawer links
-  ["mob-nav-landing", "mob-nav-create", "mob-nav-manage"].forEach(id => {
-    document.getElementById(id)?.classList.remove('active');
-  });
-
-  // Mobile Bottom Nav items
-  ["bnav-home", "bnav-create", "bnav-manage", "bnav-account"].forEach(id => {
-    document.getElementById(id)?.classList.remove('active');
+  // Reset active & aria-current across Desktop Nav, Mobile Drawer, and Mobile Bottom Nav
+  [
+    "nav-landing", "nav-create", "nav-manage",
+    "mob-nav-landing", "mob-nav-create", "mob-nav-manage",
+    "bnav-home", "bnav-create", "bnav-manage", "bnav-account"
+  ].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.classList.remove('active');
+      el.removeAttribute('aria-current');
+    }
   });
 
   const activeView = document.getElementById(targetId);
@@ -626,31 +718,32 @@ function switchView(targetId) {
     activeView.classList.add('active');
   }
 
+  const activateNavIds = (ids) => {
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.classList.add('active');
+        el.setAttribute('aria-current', 'page');
+      }
+    });
+  };
+
   if (targetId === "view-landing") {
-    document.getElementById("nav-landing")?.classList.add('active');
-    document.getElementById("mob-nav-landing")?.classList.add('active');
-    document.getElementById("bnav-home")?.classList.add('active');
+    activateNavIds(["nav-landing", "mob-nav-landing", "bnav-home"]);
     if (typeof window._vortexResumeHeroPhysics === "function") {
       window._vortexResumeHeroPhysics();
     }
   } else if (targetId === "view-create") {
-    document.getElementById("nav-create")?.classList.add('active');
-    document.getElementById("mob-nav-create")?.classList.add('active');
-    document.getElementById("bnav-create")?.classList.add('active');
+    activateNavIds(["nav-create", "mob-nav-create", "bnav-create"]);
     renderCreateTourneySquads();
   } else if (targetId === "view-manage") {
-    document.getElementById("nav-manage")?.classList.add('active');
-    document.getElementById("mob-nav-manage")?.classList.add('active');
-    document.getElementById("bnav-manage")?.classList.add('active');
+    activateNavIds(["nav-manage", "mob-nav-manage", "bnav-manage"]);
   } else if (targetId === "view-workspace") {
-    document.getElementById("bnav-manage")?.classList.add('active');
+    activateNavIds(["bnav-manage"]);
   }
 
   // Close mobile drawer on view switch
-  const drawer = document.getElementById("mobile-nav-drawer");
-  const toggleBtn = document.getElementById("btn-mobile-menu-toggle");
-  if (drawer) drawer.classList.remove('show');
-  if (toggleBtn) toggleBtn.classList.remove('open');
+  closeMobileDrawer(false);
 
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -660,9 +753,11 @@ function initMobileNavigation() {
   const drawer = document.getElementById("mobile-nav-drawer");
 
   if (toggleBtn && drawer) {
+    toggleBtn.setAttribute('aria-expanded', drawer.classList.contains('show') ? 'true' : 'false');
     toggleBtn.addEventListener('click', () => {
       const isOpen = drawer.classList.toggle('show');
       toggleBtn.classList.toggle('open', isOpen);
+      toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     });
   }
 
@@ -893,11 +988,11 @@ async function confirmDeleteTourney() {
     });
     if (!delRes.ok) {
       const errData = await delRes.json().catch(() => ({}));
-      showToast("Delete rejected: " + (errData.error || delRes.status));
+      showToast("Delete rejected: " + (errData.error || delRes.status), "error");
       return;
     }
   } catch (e) {
-    showToast("Network error deleting tournament: " + e.message);
+    showToast("Network error deleting tournament: " + e.message, "error");
     return;
   }
 
@@ -907,7 +1002,7 @@ async function confirmDeleteTourney() {
   document.getElementById("modal-delete-confirm")?.classList.remove('show');
   pendingDeleteTourneyId = null;
 
-  showToast("Tournament '" + tourneyTitle + "' deleted permanently.");
+  showToast("Tournament '" + tourneyTitle + "' deleted permanently.", "success");
   renderLandingFeatured();
   renderManageList();
 
@@ -918,7 +1013,7 @@ async function confirmDeleteTourney() {
 
 function openSquadRegistrationModal(tourneyId, isEdit = false, teamIdx = -1) {
   if (!currentUser || !currentUser.loggedIn) {
-    showToast("Please verify your mobile number via OTP to register a squad.");
+    showToast("Please verify your mobile number via OTP to register a squad.", "info");
     openAuthModal("phone");
     return;
   }
@@ -926,12 +1021,12 @@ function openSquadRegistrationModal(tourneyId, isEdit = false, teamIdx = -1) {
   if (!tourney) return;
 
   if (isDeadlinePassed(tourney)) {
-    showToast("Registration and roster edits are closed for this tournament.");
+    showToast("Registration and roster edits are closed for this tournament.", "error");
     return;
   }
 
   if (!isEdit && tourney.teams.length >= tourney.slots) {
-    showToast("Registration Closed: All " + tourney.slots + " squad slots are full.");
+    showToast("Registration Closed: All " + tourney.slots + " squad slots are full.", "error");
     return;
   }
 
@@ -939,7 +1034,7 @@ function openSquadRegistrationModal(tourneyId, isEdit = false, teamIdx = -1) {
     const isOwner = isTourneyOwner(tourney);
     const regSquad = getUserRegisteredSquadForTourney(tourney);
     if (!isOwner && (!regSquad || regSquad.teamIdx !== teamIdx)) {
-      showToast("Permission Denied: You can only edit your own registered squad.");
+      showToast("Permission Denied: You can only edit your own registered squad.", "error");
       return;
     }
   }
@@ -1084,18 +1179,18 @@ async function handleSquadRegistrationSubmit() {
   const p4UID = (document.getElementById("reg-p4-uid") || {}).value?.trim() || "";
 
   if (!squadName || !leaderName || !leaderIGN || !leaderUID || !whatsapp) {
-    showToast("Please fill in Squad Name, Captain Name, Captain IGN, Captain UID, and Contact Number.");
+    showToast("Please fill in Squad Name, Captain Name, Captain IGN, Captain UID, and Contact Number.", "error");
     return;
   }
 
   const isSolo = String(tourney.format || "").toUpperCase().includes("SOLO");
   if (!isSolo && (!p2IGN || !p2UID)) {
-    showToast("Please enter Player 2 IGN and Player 2 UID.");
+    showToast("Please enter Player 2 IGN and Player 2 UID.", "error");
     return;
   }
 
   if (!currentUser || !currentUser.loggedIn) {
-    showToast("Please sign in with Mobile OTP to register your squad.");
+    showToast("Please sign in with Mobile OTP to register your squad.", "info");
     openAuthModal("phone");
     return;
   }
@@ -1107,13 +1202,13 @@ async function handleSquadRegistrationSubmit() {
   if (isPaidTourney && !isEditMode) {
     paymentUtr = (document.getElementById("reg-payment-utr") || {}).value?.trim() || "";
     if (!/^[0-9]{12}$/.test(paymentUtr)) {
-      showToast("Please enter a valid 12-digit numeric UPI UTR number.");
+      showToast("Please enter a valid 12-digit numeric UPI UTR number.", "error");
       return;
     }
 
     const isDuplicateUtr = tournamentsDb.some(t => t.teams?.some(tm => tm.utr && String(tm.utr).trim() === paymentUtr));
     if (isDuplicateUtr) {
-      showToast("Duplicate UTR: This Transaction ID has already been submitted.");
+      showToast("Duplicate UTR: This Transaction ID has already been submitted.", "error");
       return;
     }
 
@@ -1164,12 +1259,12 @@ async function handleSquadRegistrationSubmit() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showToast(data.error || "Registration failed (" + res.status + ")");
+      showToast(data.error || "Registration failed (" + res.status + ")", "error");
       return;
     }
     apiResult = data;
   } catch (apiErr) {
-    showToast("Registration network error: " + apiErr.message);
+    showToast("Registration network error: " + apiErr.message, "error");
     return;
   }
 
@@ -1193,7 +1288,7 @@ async function handleSquadRegistrationSubmit() {
 
     saveStateToStorage(false);
     document.getElementById("modal-squad-registration")?.classList.remove('show');
-    showToast("Squad '" + squadName + "' roster details updated.");
+    showToast("Squad '" + squadName + "' roster details updated.", "success");
     renderLandingFeatured();
     renderManageList();
     if (currentView === "view-workspace" && String(activeTourneyId) === String(tourney.id)) {
@@ -1255,12 +1350,12 @@ async function handleSquadRegistrationSubmit() {
   document.getElementById("modal-registration-success")?.classList.add('show');
 
   if (isPaidTourney) {
-    showToast("UTR (" + paymentUtr + ") submitted. Live verification started.");
+    showToast("UTR (" + paymentUtr + ") submitted. Live verification started.", "info");
     runLivePaymentVerificationCheck(tourney, newRegisteredSquad);
   } else {
     const card = document.getElementById("succ-payment-status-card");
     if (card) card.style.display = "none";
-    showToast("Squad '" + squadName + "' registered for " + tourney.title + ".");
+    showToast("Squad '" + squadName + "' registered for " + tourney.title + ".", "success");
   }
   renderLandingFeatured();
   renderManageList();
@@ -1363,7 +1458,7 @@ async function runLivePaymentVerificationCheck(tourney, registeredSquad) {
       if (headingEl) headingEl.textContent = "SQUAD APPROVED & LOCKED";
       if (recheckBtn) recheckBtn.style.display = "none";
       if (timerTxt) timerTxt.textContent = "Verified in real time";
-      showToast("Payment verified: Squad '" + registeredSquad.name + "' is APPROVED.");
+      showToast("Payment verified: Squad '" + registeredSquad.name + "' is APPROVED.", "success");
       renderLandingFeatured();
       renderManageList();
       return true;
@@ -1504,13 +1599,43 @@ function updateHeroStats() {
   }
 }
 
+function buildSkeletonCardsHtml(count = 3) {
+  let html = "";
+  for (let i = 0; i < count; i++) {
+    html += `
+      <div class="vtx-skeleton-card" aria-hidden="true">
+        <div class="vtx-skel-row">
+          <span class="vtx-skel-pill"></span>
+          <span class="vtx-skel-pill short"></span>
+        </div>
+        <div class="vtx-skel-line title"></div>
+        <div class="vtx-skel-line sub"></div>
+        <div class="vtx-skel-block"></div>
+        <div class="vtx-skel-row">
+          <span class="vtx-skel-btn"></span>
+          <span class="vtx-skel-btn short"></span>
+        </div>
+      </div>
+    `;
+  }
+  return html;
+}
+
 function renderLandingFeatured() {
   updateHeroStats();
   const landingGrid = document.getElementById("landing-tourney-grid");
   if (!landingGrid) return;
 
+  if (isInitialCloudLoading && (!tournamentsDb || tournamentsDb.length === 0)) {
+    landingGrid.setAttribute("aria-busy", "true");
+    landingGrid.innerHTML = buildSkeletonCardsHtml(3);
+    return;
+  }
+  landingGrid.removeAttribute("aria-busy");
+
+  const hasActiveFilter = activeArenaSearch.trim() !== "" || activeArenaFilter !== "all";
   const filtered = filterTournamentsForDisplay(tournamentsDb);
-  if (!tournamentsDb || tournamentsDb.length === 0) {
+  if ((!tournamentsDb || tournamentsDb.length === 0) && !hasActiveFilter) {
     landingGrid.innerHTML = `
       <div class="organizer-guard-card" style="grid-column:1/-1; margin:0; max-width:none;">
         <h3>No Active Tournaments</h3>
@@ -1523,9 +1648,13 @@ function renderLandingFeatured() {
 
   if (filtered.length === 0) {
     landingGrid.innerHTML = `
-      <div class="organizer-guard-card" style="grid-column:1/-1; margin:0; max-width:none;">
-        <h3>No Matching Arenas</h3>
-        <p>Try clearing your search query or selecting a different tournament filter.</p>
+      <div class="empty-state-box" style="grid-column:1/-1;">
+        <div class="empty-state-icon" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </div>
+        <h3 class="empty-state-title">No Matching Arenas</h3>
+        <p class="empty-state-desc">No tournaments match your current search query or selected filter.</p>
+        <button type="button" class="empty-state-reset-btn" data-vtx-action="reset-arena-filters">Clear filters</button>
       </div>
     `;
     return;
@@ -1549,6 +1678,13 @@ function renderManageList() {
       pageSub.textContent = "Browse arenas, register squads, inspect live standings, and unlock approved room IDs.";
     }
   }
+
+  if (isInitialCloudLoading && (!tournamentsDb || tournamentsDb.length === 0)) {
+    manageGrid.setAttribute("aria-busy", "true");
+    manageGrid.innerHTML = buildSkeletonCardsHtml(3);
+    return;
+  }
+  manageGrid.removeAttribute("aria-busy");
 
   if (!tournamentsDb || tournamentsDb.length === 0) {
     manageGrid.innerHTML = `
@@ -2156,7 +2292,7 @@ function renderWorkspacePayments() {
 window.vortexApprovePayment = function(teamIdx) {
   const activeT = getActiveTourney();
   if (!activeT || !isTourneyOwner(activeT)) {
-    showToast("Permission Denied: Only the organizer can approve payments.");
+    showToast("Permission Denied: Only the organizer can approve payments.", "error");
     return;
   }
   if (activeT.teams && activeT.teams[teamIdx]) {
@@ -2167,14 +2303,14 @@ window.vortexApprovePayment = function(teamIdx) {
     renderWorkspacePayments();
     renderWorkspaceTeams();
     renderWorkspaceOverview();
-    showToast("Payment approved for squad '" + activeT.teams[teamIdx].name + "'.");
+    showToast("Payment approved for squad '" + activeT.teams[teamIdx].name + "'.", "success");
   }
 };
 
 window.vortexRejectPayment = function(teamIdx) {
   const activeT = getActiveTourney();
   if (!activeT || !isTourneyOwner(activeT)) {
-    showToast("Permission Denied: Only the organizer can reject payments.");
+    showToast("Permission Denied: Only the organizer can reject payments.", "error");
     return;
   }
   if (activeT.teams && activeT.teams[teamIdx]) {
@@ -2183,14 +2319,14 @@ window.vortexRejectPayment = function(teamIdx) {
     renderWorkspacePayments();
     renderWorkspaceTeams();
     renderWorkspaceOverview();
-    showToast("Payment rejected for squad '" + activeT.teams[teamIdx].name + "'.");
+    showToast("Payment rejected for squad '" + activeT.teams[teamIdx].name + "'.", "error");
   }
 };
 
 window.vortexApproveAllPending = function() {
   const activeT = getActiveTourney();
   if (!activeT || !isTourneyOwner(activeT)) {
-    showToast("Permission Denied: Only the organizer can approve payments.");
+    showToast("Permission Denied: Only the organizer can approve payments.", "error");
     return;
   }
   let approvedCount = 0;
@@ -2204,14 +2340,14 @@ window.vortexApproveAllPending = function() {
     });
   }
   if (approvedCount === 0) {
-    showToast("No pending squad payments to approve.");
+    showToast("No pending squad payments to approve.", "info");
     return;
   }
   saveStateToStorage(true);
   renderWorkspacePayments();
   renderWorkspaceTeams();
   renderWorkspaceOverview();
-  showToast("Approved " + approvedCount + " pending squad registrations.");
+  showToast("Approved " + approvedCount + " pending squad registrations.", "success");
 };
 
 window.vortexPreviewPaymentProof = function(teamIdx) {
@@ -3840,7 +3976,7 @@ async function handleAuthSubmit() {
         setUserFromProfile(data.user);
         document.getElementById("modal-auth")?.classList.remove("show");
         document.getElementById("auth-otp-input").value = "";
-        showToast(`Verified as ${currentUser.name} (${isOrganizer() ? "ORGANIZER" : "PLAYER"})`);
+        showToast(`Verified as ${currentUser.name} (${isOrganizer() ? "ORGANIZER" : "PLAYER"})`, "success");
         await fetchTournamentsFromSupabase();
         renderLandingFeatured();
         renderManageList();
@@ -3887,7 +4023,7 @@ async function handleAuthSubmit() {
       if (data.user) {
         setUserFromProfile(data.user);
         document.getElementById("modal-auth")?.classList.remove("show");
-        showToast(`Welcome ${currentUser.name}! ${isOrganizer() ? "ORGANIZER" : "PLAYER"} badge active.`);
+        showToast(`Welcome ${currentUser.name}! ${isOrganizer() ? "ORGANIZER" : "PLAYER"} badge active.`, "success");
         await fetchTournamentsFromSupabase();
         renderLandingFeatured();
         renderManageList();
@@ -3900,6 +4036,11 @@ async function handleAuthSubmit() {
   }
 }
 
+function renderActiveWorkspace() {
+  if (!activeTourneyId) return;
+  openWorkspaceWithId(activeTourneyId, true);
+}
+
 async function handleSaveAccountProfile() {
   const name = (document.getElementById("acc-edit-name")?.value || "").trim();
   const uid = (document.getElementById("acc-edit-uid")?.value || "").trim();
@@ -3907,7 +4048,7 @@ async function handleSaveAccountProfile() {
   const saveBtn = document.getElementById("btn-save-account-profile");
 
   if (name.length < 2) {
-    showToast("Display Name must be at least 2 characters.");
+    showToast("Display Name must be at least 2 characters.", "error");
     return;
   }
 
@@ -3925,14 +4066,14 @@ async function handleSaveAccountProfile() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showToast(data.error || "Could not update profile.");
+      showToast(data.error || "Could not update profile.", "error");
     } else if (data.user) {
       setUserFromProfile(data.user);
       document.getElementById("modal-account-profile")?.classList.remove("show");
-      showToast("Account profile updated.");
+      showToast("Account profile updated.", "success");
     }
   } catch (err) {
-    showToast("Network error updating profile.");
+    showToast("Network error updating profile.", "error");
   } finally {
     if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "SAVE PROFILE"; }
   }
@@ -3954,7 +4095,7 @@ async function handleLogout() {
   renderManageList();
   if (activeTourneyId) renderActiveWorkspace();
   if (currentView === "view-create") switchView("view-landing");
-  showToast("Signed out securely.");
+  showToast("Signed out securely.", "info");
 }
 
 (function initAuthAndExplorerListeners() {
@@ -4016,11 +4157,13 @@ async function handleLogout() {
     renderLandingFeatured();
   });
   document.getElementById("arena-filter-pills")?.addEventListener("click", (ev) => {
-    const pill = ev.target.closest(".filter-pill[data-filter]");
+    const pill = ev.target.closest(".filter-pill[data-arena-filter], .filter-pill[data-filter]");
     if (!pill) return;
-    activeArenaFilter = pill.getAttribute("data-filter") || "all";
+    activeArenaFilter = pill.getAttribute("data-arena-filter") || pill.getAttribute("data-filter") || "all";
     document.querySelectorAll("#arena-filter-pills .filter-pill").forEach(p => {
-      p.classList.toggle("active", p === pill);
+      const isSelected = p === pill;
+      p.classList.toggle("active", isSelected);
+      p.setAttribute("aria-pressed", isSelected ? "true" : "false");
     });
     renderLandingFeatured();
   });
@@ -4688,7 +4831,7 @@ window.removeInitialSquadFromDraft = function(idx) {
       renderWorkspaceOverallStandings();
       renderLandingFeatured();
       renderManageList();
-      showToast("✓ Point system rules & max " + activeT.slots + " slots updated!");
+      showToast("✓ Point system rules & max " + activeT.slots + " slots updated!", "success");
     });
   }
 })();
@@ -4698,12 +4841,12 @@ window.removeInitialSquadFromDraft = function(idx) {
   if (targetEl != null) {
     targetEl.addEventListener('click', async function(event) {
       if (!currentUser || !currentUser.loggedIn) {
-        showToast("Please sign in with your Mobile Number & OTP first.");
+        showToast("Please sign in with your Mobile Number & OTP first.", "info");
         openAuthModal("phone");
         return;
       }
       if (!isOrganizer()) {
-        showToast("Permission Denied: Only verified Organizer accounts can create tournaments.");
+        showToast("Permission Denied: Only verified Organizer accounts can create tournaments.", "error");
         updateHeaderAuthUI();
         return;
       }
@@ -4743,11 +4886,11 @@ window.removeInitialSquadFromDraft = function(idx) {
 
       if (tEntryType === "PAID") {
         if (!tEntryFee || tEntryFee < 1) {
-          showToast("Please enter a valid entry fee amount for a paid tournament.");
+          showToast("Please enter a valid entry fee amount for a paid tournament.", "error");
           return;
         }
         if (!tUpiId || !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(tUpiId)) {
-          showToast("Please enter a valid Organizer UPI ID (e.g. yourname@upi).");
+          showToast("Please enter a valid Organizer UPI ID (e.g. yourname@upi).", "error");
           return;
         }
       }
@@ -4809,7 +4952,7 @@ window.removeInitialSquadFromDraft = function(idx) {
         renderLandingFeatured();
         renderManageList();
         openWorkspaceWithId(insertedId);
-        showToast("Tournament '" + tTitle + "' published with " + initialTeams.length + " initial squads.");
+        showToast("Tournament '" + tTitle + "' published with " + initialTeams.length + " initial squads.", "success");
       } finally {
         targetEl.disabled = false;
         targetEl.textContent = origText;
@@ -4921,10 +5064,10 @@ function handleUrlRouting() {
         inputEl.select();
         inputEl.setSelectionRange(0, 99999);
         navigator.clipboard.writeText(inputEl.value).then(() => {
-          showToast("📋 Tournament registration link copied to clipboard!");
+          showToast("📋 Tournament registration link copied to clipboard!", "success");
         }).catch(() => {
           document.execCommand('copy');
-          showToast("📋 Tournament link copied!");
+          showToast("📋 Tournament link copied!", "success");
         });
       }
     });
@@ -5380,6 +5523,82 @@ function initThemeToggle() {
   if (mobBtn) mobBtn.addEventListener("click", toggleHandler);
 }
 
+function resetArenaFilters() {
+  activeArenaSearch = "";
+  activeArenaFilter = "all";
+  const searchInput = document.getElementById("arena-search-input");
+  if (searchInput) searchInput.value = "";
+  document.querySelectorAll("#arena-filter-pills .filter-pill").forEach(p => {
+    const filterVal = p.getAttribute("data-arena-filter") || p.getAttribute("data-filter");
+    const isAll = filterVal === "all";
+    p.classList.toggle("active", isAll);
+    p.setAttribute("aria-pressed", isAll ? "true" : "false");
+  });
+  renderLandingFeatured();
+}
+
+function closeModalOverlay(modalEl) {
+  if (!modalEl) return;
+  modalEl.classList.remove("show");
+  if (modalEl.id === "modal-delete-confirm") {
+    pendingDeleteTourneyId = null;
+  }
+}
+
+function initKeyboardAndBackdropErgonomics() {
+  document.querySelectorAll(".modal-overlay").forEach(modal => {
+    modal.addEventListener("click", (ev) => {
+      if (ev.target === modal) {
+        closeModalOverlay(modal);
+      }
+    });
+  });
+
+  const brandLogo = document.getElementById("btn-nav-brand");
+  if (brandLogo) {
+    brandLogo.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        switchView("view-landing");
+      }
+    });
+  }
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      const openModals = Array.from(document.querySelectorAll(".modal-overlay.show"));
+      if (openModals.length > 0) {
+        ev.preventDefault();
+        closeModalOverlay(openModals[openModals.length - 1]);
+        return;
+      }
+      const drawer = document.getElementById("mobile-nav-drawer");
+      if (drawer && drawer.classList.contains("show")) {
+        ev.preventDefault();
+        closeMobileDrawer(true);
+      }
+      return;
+    }
+
+    if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      const activeEl = document.activeElement;
+      const activeTag = activeEl ? activeEl.tagName : "";
+      if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT" || activeEl?.isContentEditable) {
+        return;
+      }
+      if (document.querySelector(".modal-overlay.show")) {
+        return;
+      }
+      const searchInput = document.getElementById("arena-search-input");
+      if (searchInput && currentView === "view-landing") {
+        ev.preventDefault();
+        searchInput.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        searchInput.focus();
+      }
+    }
+  });
+}
+
 function setupDelegatedEventListeners() {
   const clickContainers = [
     "landing-tourney-grid",
@@ -5399,12 +5618,22 @@ function setupDelegatedEventListeners() {
   ];
 
   const handleDelegatedClick = (ev) => {
+    const resetBtn = ev.target.closest(".empty-state-reset-btn");
+    if (resetBtn) {
+      ev.stopPropagation();
+      resetArenaFilters();
+      return;
+    }
+
     const actionEl = ev.target.closest("[data-vtx-action]");
     if (!actionEl) return;
     const action = actionEl.getAttribute("data-vtx-action");
     if (!action) return;
 
-    if (action === "open-register") {
+    if (action === "reset-arena-filters") {
+      ev.stopPropagation();
+      resetArenaFilters();
+    } else if (action === "open-register") {
       ev.stopPropagation();
       const tid = actionEl.getAttribute("data-tourney-id");
       const isEdit = actionEl.getAttribute("data-edit") === "1";
@@ -5442,7 +5671,7 @@ function setupDelegatedEventListeners() {
     } else if (action === "copy-utr") {
       const utr = actionEl.getAttribute("data-utr") || "";
       if (utr && navigator.clipboard) {
-        navigator.clipboard.writeText(utr).then(() => showToast("UTR copied: " + utr)).catch(() => {});
+        navigator.clipboard.writeText(utr).then(() => showToast("UTR copied: " + utr, "success")).catch(() => {});
       }
     } else if (action === "preview-proof") {
       const teamIdx = Number(actionEl.getAttribute("data-team-idx"));
@@ -5515,6 +5744,7 @@ function setupDelegatedEventListeners() {
 }
 
 setupDelegatedEventListeners();
+initKeyboardAndBackdropErgonomics();
 initSlotPresetButtons();
 initThemeToggle();
 initMobileNavigation();
