@@ -938,11 +938,11 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
     assert.equal(soldStar.soldToTeamId, dhuTeam.id);
     assert.equal(soldStar.soldPrice, 4000);
 
-    // Verify automatic Unsold Pool Re-Entry for Skip_Guy at 50% off (1,000 PTS)!
+    // Verify automatic Unsold Pool Re-Entry for Skip_Guy at full base price (2,000 PTS)!
     assert.equal(dhuFinal.body.auction.status, 'UNSOLD_ROUND');
     assert.equal(dhuFinal.body.auction.liveState.roundType, 'UNSOLD');
     assert.equal(dhuFinal.body.auction.currentPlayer.name, 'Skip_Guy');
-    assert.equal(dhuFinal.body.auction.liveState.basePrice, 1000);
+    assert.equal(dhuFinal.body.auction.liveState.basePrice, 2000);
 
     // Verify Team Dhurandhar purse & RTM cards consumed cleanly (50,000 - 4,000 = 46,000; 0 RTM left)
     const finalDhu = dhuFinal.body.auction.teams.find((t) => t.id === dhuTeam.id);
@@ -1224,6 +1224,293 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
     );
     assert.equal(passiveSync.statusCode, 200);
     assert.equal(passiveSync.body.peers.length, 0);
+  } finally {
+    mem.restore();
+  }
+});
+
+test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid locks, and full custom base price on Unsold re-entry', async () => {
+  const mem = createMemorySupabase();
+  try {
+    // 1. Create fresh auction (squadSize=4, stdBasePrice=2000, purseCap=20000, reservePerSlot=2000)
+    const createAucRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'Allowed Buys & Lock Test',
+          managementPassword: 'master-test-password-123'
+        }
+      }),
+      createAucRes
+    );
+    assert.equal(createAucRes.statusCode, 201);
+    const aucId = createAucRes.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(createAucRes);
+
+    const cfgRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'update-config',
+          auctionId: aucId,
+          syncTeamsToConfig: true,
+          config: {
+            purseCap: 20000,
+            squadSize: 4,
+            stdBasePrice: 2000,
+            reservePerSlot: 2000,
+            maxRetentions: 1,
+            maxRtmCards: 1,
+            lotDurationSec: 20,
+            bidIncrementResetSec: 12,
+            bidSlabs: [{ upTo: 100000, increment: 500, label: 'Flat 500' }]
+          }
+        }
+      }),
+      cfgRes
+    );
+    assert.equal(cfgRes.statusCode, 200);
+
+    // 2. Team with allowedBuys=3 in a 4-slot squad starts at 1/4 (1 preFilled, 3 open, not locked)
+    const addTeamARes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'DHURANDHARS',
+          tag: 'DHU',
+          ownerPassword: 'dhu-lock-pass',
+          allowedBuys: 3
+        }
+      }),
+      addTeamARes
+    );
+    assert.equal(addTeamARes.statusCode, 200);
+    const teamA = addTeamARes.body.auction.teams.find((t) => t.name === 'DHURANDHARS');
+    assert.equal(teamA.allowedBuys, 3);
+    assert.equal(teamA.preFilledSlots, 1);
+    assert.equal(teamA.filledSlots, 1);
+    assert.equal(teamA.openSlots, 3);
+    assert.equal(teamA.isBidLocked, false);
+
+    // Second team (Team Zero Purse Test) and third team (Observer so auction doesn't end after A fills)
+    const addTeamBRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Broke_Squad',
+          tag: 'BRK',
+          ownerPassword: 'brk-lock-pass',
+          purseTotal: 20000
+        }
+      }),
+      addTeamBRes
+    );
+    assert.equal(addTeamBRes.statusCode, 200);
+    const teamB = addTeamBRes.body.auction.teams.find((t) => t.name === 'Broke_Squad');
+
+    // Empty Team B's purse via edit so purseRemaining === 0
+    const editZeroPurse = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          teamId: teamB.id,
+          name: 'Broke_Squad',
+          tag: 'BRK',
+          purseRemaining: 0
+        }
+      }),
+      editZeroPurse
+    );
+    assert.equal(editZeroPurse.statusCode, 200);
+    const zeroTeam = editZeroPurse.body.auction.teams.find((t) => t.id === teamB.id);
+    assert.equal(zeroTeam.purseRemaining, 0);
+    assert.equal(zeroTeam.isBidLocked, true);
+
+    // Restrict Team A down to allowedBuys=1 (so 3/4 filled -> 1 buy remaining!)
+    const editOneBuy = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          teamId: teamA.id,
+          name: 'DHURANDHARS',
+          tag: 'DHU',
+          allowedBuys: 1
+        }
+      }),
+      editOneBuy
+    );
+    assert.equal(editOneBuy.statusCode, 200);
+    const updatedA = editOneBuy.body.auction.teams.find((t) => t.id === teamA.id);
+    assert.equal(updatedA.filledSlots, 3);
+    assert.equal(updatedA.openSlots, 1);
+
+    // Add 2 players: Lot 1 (Custom_Star at 5,000 customBasePrice), Lot 2 (Fill_Slot at 2,000)
+    const addP1 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          player: { name: 'Custom_Star', role: 'Rusher', customBasePrice: 5000 }
+        }
+      }),
+      addP1
+    );
+    assert.equal(addP1.statusCode, 200);
+
+    const addP2 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          player: { name: 'Fill_Slot', role: 'IGL' }
+        }
+      }),
+      addP2
+    );
+    assert.equal(addP2.statusCode, 200);
+
+    // Add Team C so auction can stay active when Team A reaches 4/4
+    const addTeamC = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Open_Giants',
+          tag: 'OPG',
+          ownerPassword: 'opg-lock-pass'
+        }
+      }),
+      addTeamC
+    );
+    assert.equal(addTeamC.statusCode, 200);
+
+    // Start auction -> Custom_Star at 5,000 -> verify Broke_Squad (0 PTS) is blocked with 400
+    const startRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'START' }
+      }),
+      startRes
+    );
+    assert.equal(startRes.statusCode, 200);
+    assert.equal(startRes.body.auction.currentPlayer.name, 'Custom_Star');
+
+    const emptyPurseBid = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'place-bid', auctionId: aucId, teamId: teamB.id }
+      }),
+      emptyPurseBid
+    );
+    assert.equal(emptyPurseBid.statusCode, 400);
+    assert.match(emptyPurseBid.body.error, /purse is empty/i);
+
+    // Mark Custom_Star UNSOLD -> moves to Fill_Slot -> Team A buys Fill_Slot (reaches 4/4 full & locked) -> advances to Custom_Star UNSOLD_ROUND at full 5,000 base price!
+    const markUnsoldRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_UNSOLD' }
+      }),
+      markUnsoldRes
+    );
+    assert.equal(markUnsoldRes.statusCode, 200);
+    assert.equal(markUnsoldRes.body.auction.currentPlayer.name, 'Fill_Slot');
+
+    const teamABid = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'place-bid', auctionId: aucId, teamId: teamA.id }
+      }),
+      teamABid
+    );
+    assert.equal(teamABid.statusCode, 200);
+
+    const sellToA = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' }
+      }),
+      sellToA
+    );
+    assert.equal(sellToA.statusCode, 200);
+
+    // Custom_Star re-enters in UNSOLD_ROUND at its FULL 5,000 customBasePrice (not discounted!)
+    assert.equal(sellToA.body.auction.status, 'UNSOLD_ROUND');
+    assert.equal(sellToA.body.auction.liveState.roundType, 'UNSOLD');
+    assert.equal(sellToA.body.auction.currentPlayer.name, 'Custom_Star');
+    assert.equal(sellToA.body.auction.liveState.basePrice, 5000);
+
+    // Verify DHURANDHARS now has 4/4 filled, 0 open, isBidLocked === true, and bidding fails 400
+    const fullTeamA = sellToA.body.auction.teams.find((t) => t.id === teamA.id);
+    assert.equal(fullTeamA.filledSlots, 4);
+    assert.equal(fullTeamA.openSlots, 0);
+    assert.equal(fullTeamA.isBidLocked, true);
+
+    const fullSquadBid = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'place-bid', auctionId: aucId, teamId: teamA.id }
+      }),
+      fullSquadBid
+    );
+    assert.equal(fullSquadBid.statusCode, 400);
+    assert.match(fullSquadBid.body.error, /squad is full/i);
   } finally {
     mem.restore();
   }

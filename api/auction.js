@@ -34,6 +34,7 @@ import {
   settleCurrentLot,
   resolveTimerIfElapsed,
   placeTeamBid,
+  getEffectivePlayerBasePrice,
   sanitizeAuctionForClient,
   sanitizePlayerPhoto
 } from './_lib/auction-engine.js';
@@ -922,8 +923,18 @@ export default async function handler(req, res) {
           purseTotal: nextConfig.purseCap,
           purseRemaining: Math.max(0, (Number(t.purseRemaining) || nextConfig.purseCap) + purseDiff),
           rtmCardsRemaining:
-            Number(t.rtmUsed) === 0 ? nextConfig.maxRtmCards : Math.max(0, Number(t.rtmCardsRemaining) || 0)
+            Number(t.rtmUsed) === 0 ? nextConfig.maxRtmCards : Math.max(0, Number(t.rtmCardsRemaining) || 0),
+          allowedBuys:
+            t.allowedBuys !== null && t.allowedBuys !== undefined && t.allowedBuys !== ''
+              ? Math.max(0, Math.min(nextConfig.squadSize, Math.floor(Number(t.allowedBuys))))
+              : null
         }));
+      } else {
+        auction.teams = (auction.teams || []).map((t) =>
+          t.allowedBuys !== null && t.allowedBuys !== undefined && t.allowedBuys !== ''
+            ? { ...t, allowedBuys: Math.max(0, Math.min(nextConfig.squadSize, Math.floor(Number(t.allowedBuys)))) }
+            : t
+        );
       }
 
       auction = await persistAuction(auction, supabaseKey);
@@ -944,11 +955,29 @@ export default async function handler(req, res) {
       const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? String(body.color) : '#22d3ee';
       const ownerPasswordRaw = String(body.ownerPassword || '');
 
+      let hasAllowedBuysField = false;
+      let parsedAllowedBuys = null;
+      if (body.allowedBuys !== undefined) {
+        hasAllowedBuysField = true;
+        if (body.allowedBuys === '' || body.allowedBuys === null) {
+          parsedAllowedBuys = null;
+        } else {
+          const rawNum = Number(body.allowedBuys);
+          if (!Number.isFinite(rawNum) || rawNum < 0 || rawNum > config.squadSize) {
+            return res.status(400).json({ error: `Allowed players to buy must be between 0 and ${config.squadSize}.` });
+          }
+          parsedAllowedBuys = Math.floor(rawNum);
+        }
+      }
+
       if (existingIdx >= 0) {
         const existing = { ...teams[existingIdx] };
         existing.name = name;
         existing.tag = tag;
         existing.color = color;
+        if (hasAllowedBuysField) {
+          existing.allowedBuys = parsedAllowedBuys;
+        }
         if (body.purseTotal !== undefined && body.purseTotal !== '') {
           existing.purseTotal = Math.max(0, Math.floor(Number(body.purseTotal)));
         }
@@ -983,6 +1012,7 @@ export default async function handler(req, res) {
           name,
           tag,
           color,
+          allowedBuys: hasAllowedBuysField ? parsedAllowedBuys : null,
           purseTotal,
           purseRemaining: purseTotal,
           rtmCardsRemaining: rtmCards,
@@ -1318,12 +1348,7 @@ export default async function handler(req, res) {
         target.soldToTeamName = '';
         target.soldPrice = 0;
         const roundType = live.roundType === 'UNSOLD' ? 'UNSOLD' : 'MAIN';
-        const base =
-          target.customBasePrice !== null && target.customBasePrice !== undefined
-            ? Number(target.customBasePrice)
-            : roundType === 'UNSOLD'
-            ? config.unsoldBasePrice
-            : config.stdBasePrice;
+        const base = getEffectivePlayerBasePrice(target, config);
 
         live.phase = 'BIDDING';
         live.currentPlayerId = target.id;

@@ -398,6 +398,13 @@
                 <label class="auc-label" for="mgmt-team-rtm">RTM Cards Remaining</label>
                 <input type="number" class="auc-input" id="mgmt-team-rtm" placeholder="Auto from rules">
               </div>
+              <div>
+                <label class="auc-label" for="mgmt-team-allowed-buys">Allowed Players to Buy</label>
+                <input type="number" class="auc-input" id="mgmt-team-allowed-buys" min="0" max="30" placeholder="Auto (e.g. 3 → starts 1/4)">
+              </div>
+            </div>
+            <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <span class="auc-form-hint-inline">Leave "Allowed Players to Buy" blank to allow full squad (0/4). Set e.g. <strong>3</strong> for a 4-slot squad if 1 player is already pre-retained (shows 1/4 at auction).</span>
               <div class="auc-form-end-actions">
                 <button type="button" class="auc-btn-outline" id="btn-mgmt-cancel-team" style="display:none;">Cancel Edit</button>
                 <button type="button" class="auc-btn-gold" id="btn-mgmt-save-team">Save Franchise</button>
@@ -499,7 +506,7 @@
             </div>
 
             <div class="auc-form-row-4" style="margin-top:10px;">
-              <div><label class="auc-label" for="rule-unsold-base">Unsold Pool Base Price (PTS)</label><input type="number" class="auc-input" id="rule-unsold-base" min="0"></div>
+              <div><label class="auc-label" for="rule-unsold-base">Unsold Re-Entry Base Price (Default = Base Price)</label><input type="number" class="auc-input" id="rule-unsold-base" min="0"></div>
               <div><label class="auc-label" for="rule-reserve-slot">Mandatory Reserve / Open Slot</label><input type="number" class="auc-input" id="rule-reserve-slot" min="0"></div>
               <div><label class="auc-label" for="rule-max-retentions">Max Retentions / Team</label><input type="number" class="auc-input" id="rule-max-retentions" min="0"></div>
               <div><label class="auc-label" for="rule-max-rtm">RTM Cards / Team</label><input type="number" class="auc-input" id="rule-max-rtm" min="0"></div>

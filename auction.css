@@ -819,6 +819,19 @@ input[type="file"].auc-input::file-selector-button {
   border-top: 1px solid rgba(16, 185, 129, 0.38);
 }
 
+.auc-owner-deck.is-locked {
+  background: linear-gradient(180deg, rgba(244, 63, 94, 0.08), var(--bg-subtle));
+  border-top-color: rgba(244, 63, 94, 0.45);
+}
+
+.auc-owner-deck.is-locked .auc-owner-kicker {
+  color: var(--rose-bright);
+}
+
+.auc-owner-deck.is-locked .auc-bid-guard-reason {
+  color: var(--rose-bright);
+}
+
 .auc-owner-deck-header {
   display: flex;
   justify-content: space-between;
@@ -1196,6 +1209,13 @@ input[type="file"].auc-input::file-selector-button {
   margin-bottom: 10px;
 }
 
+.auc-form-hint-inline {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  flex: 1 1 280px;
+}
+
 .auc-mgmt-teams-list {
   margin-top: 14px;
   display: grid;
@@ -1368,6 +1388,19 @@ div.auc-pool-search input {
   border-radius: 6px;
   background: var(--bg-card-inset);
   border: 1px solid rgba(148, 163, 184, 0.08);
+}
+
+.auc-tc-preretain {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px dashed rgba(245, 158, 11, 0.35);
+  color: var(--gold-bright);
 }
 
 .auc-warn-pill {
@@ -1619,7 +1652,18 @@ div.auc-pool-search input {
 }
 
 .auc-seat-pod.is-full {
-  opacity: 0.52;
+  opacity: 0.56;
+}
+
+.auc-seat-lock-pill {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  background: var(--rose-soft);
+  color: var(--rose-bright);
+  border: 1px solid rgba(244, 63, 94, 0.35);
 }
 
 .auc-seat-top {

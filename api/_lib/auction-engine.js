@@ -12,7 +12,7 @@ export const CPL_PRESET_CONFIG = {
   maxRetentions: 1,
   maxRtmCards: 1,
   stdBasePrice: 2000,
-  unsoldBasePrice: 1000,
+  unsoldBasePrice: 2000,
   reservePerSlot: 2000,
   lotDurationSec: 20,
   bidIncrementResetSec: 12,
@@ -73,14 +73,16 @@ export function normalizeConfig(raw = {}) {
     bidSlabs = [{ upTo: 1000000, increment: toPosInt(raw.flatIncrement, 500, 1), label: 'Standard Increment' }];
   }
 
+  const stdBasePrice = toNonNegInt(raw.stdBasePrice, 2000);
+
   return {
     presetName: sanitizeText(raw.presetName || 'Custom Auction', 40) || 'Custom Auction',
     purseCap: toPosInt(raw.purseCap, 60000, 100, 100000000),
     squadSize: toPosInt(raw.squadSize, 4, 1, 30),
     maxRetentions: toNonNegInt(raw.maxRetentions, 1),
     maxRtmCards: toNonNegInt(raw.maxRtmCards, 1),
-    stdBasePrice: toNonNegInt(raw.stdBasePrice, 2000),
-    unsoldBasePrice: toNonNegInt(raw.unsoldBasePrice, 1000),
+    stdBasePrice,
+    unsoldBasePrice: toNonNegInt(raw.unsoldBasePrice, stdBasePrice),
     reservePerSlot: toNonNegInt(raw.reservePerSlot, 2000),
     lotDurationSec: toPosInt(raw.lotDurationSec, 20, 5, 300),
     bidIncrementResetSec: toPosInt(raw.bidIncrementResetSec, 12, 3, 120),
@@ -113,52 +115,51 @@ export function computeTeamMetrics(team, players = [], config = CPL_PRESET_CONFI
     (p) => (p.status === 'SOLD' || p.status === 'RETAINED') && p.soldToTeamId === team.id
   );
   const retainedCount = roster.filter((p) => p.status === 'RETAINED').length;
+  const soldCount = roster.filter((p) => p.status === 'SOLD').length;
   const squadSize = Math.max(1, Number(config.squadSize) || 4);
-  const filledSlots = roster.length;
+  const rawAllowed =
+    team.allowedBuys !== null && team.allowedBuys !== undefined && team.allowedBuys !== ''
+      ? Math.floor(Number(team.allowedBuys))
+      : null;
+  const allowedBuys =
+    rawAllowed !== null && Number.isFinite(rawAllowed)
+      ? Math.max(0, Math.min(squadSize, rawAllowed))
+      : null;
+  const preFilledSlots = allowedBuys !== null ? Math.max(0, squadSize - allowedBuys - retainedCount) : 0;
+  const filledSlots = Math.min(squadSize, roster.length + preFilledSlots);
   const openSlots = Math.max(0, squadSize - filledSlots);
   const reserveSlots = Math.max(0, openSlots - 1);
 
   const baseReserve = Math.max(0, Number(config.reservePerSlot) || 0);
-  const effectiveReserve =
-    roundType === 'UNSOLD'
-      ? Math.min(baseReserve, Math.max(0, Number(config.unsoldBasePrice) || 0))
-      : baseReserve;
+  const effectiveReserve = baseReserve;
 
   const reserveHeld = reserveSlots * effectiveReserve;
   const purseRemaining = Math.max(0, Number(team.purseRemaining) || 0);
-  const maxPermittedBid = openSlots === 0 ? 0 : Math.max(0, purseRemaining - reserveHeld);
+  const isBidLocked = openSlots <= 0 || purseRemaining <= 0;
+  const maxPermittedBid = isBidLocked ? 0 : Math.max(0, purseRemaining - reserveHeld);
 
   return {
     roster,
     retainedCount,
+    soldCount,
+    allowedBuys,
+    preFilledSlots,
     filledSlots,
     openSlots,
     reserveSlots,
     reserveHeld,
     purseRemaining,
+    isBidLocked,
     maxPermittedBid,
     rtmCardsRemaining: Math.max(0, Number(team.rtmCardsRemaining) || 0)
   };
 }
 
-export function getEffectivePlayerBasePrice(player, config, roundType = 'MAIN') {
-  if (roundType === 'UNSOLD') {
-    if (player && player.customBasePrice !== null && player.customBasePrice !== undefined && player.customBasePrice !== '') {
-      const custom = Math.max(0, Number(player.customBasePrice) || 0);
-      const std = Math.max(1, Number(config.stdBasePrice) || 2000);
-      const ratio = Number(config.unsoldBasePrice) / std;
-      if (Number.isFinite(ratio) && ratio >= 0 && ratio < 1 && custom > Number(config.unsoldBasePrice)) {
-        return Math.max(0, Math.round(custom * ratio));
-      }
-      return Math.min(custom, Math.max(0, Number(config.unsoldBasePrice) || custom));
-    }
-    return Math.max(0, Number(config.unsoldBasePrice) || 0);
-  }
-
+export function getEffectivePlayerBasePrice(player, config) {
   if (player && player.customBasePrice !== null && player.customBasePrice !== undefined && player.customBasePrice !== '') {
-    return Math.max(0, Number(player.customBasePrice) || 0);
+    return Math.max(0, Math.floor(Number(player.customBasePrice) || 0));
   }
-  return Math.max(0, Number(config.stdBasePrice) || 0);
+  return Math.max(0, Math.floor(Number(config?.stdBasePrice) || 0));
 }
 
 export function getBidStepInfo(liveState, player, config) {
@@ -364,7 +365,7 @@ export function settleCurrentLot(auction, nowMs = Date.now()) {
     const prevTeam = teams.find((t) => t.id === prevTeamId);
     if (prevTeam) {
       const metrics = computeTeamMetrics(prevTeam, players, config, live.roundType);
-      if (metrics.rtmCardsRemaining > 0 && metrics.openSlots > 0 && metrics.maxPermittedBid >= Number(live.currentBid)) {
+      if (metrics.rtmCardsRemaining > 0 && metrics.openSlots > 0 && metrics.purseRemaining > 0 && metrics.maxPermittedBid >= Number(live.currentBid)) {
         live.phase = 'RTM_PENDING';
         live.rtmTeamId = prevTeam.id;
         live.rtmTeamName = prevTeam.name;
@@ -417,7 +418,10 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount =
   const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
   const metrics = computeTeamMetrics(team, players, config, live.roundType);
   if (metrics.openSlots <= 0) {
-    return { ok: false, status: 400, error: `${team.name} squad is already full (${config.squadSize}/${config.squadSize}).` };
+    return { ok: false, status: 400, error: `${team.name} squad is full (${config.squadSize}/${config.squadSize}). Bidding is locked.` };
+  }
+  if (metrics.purseRemaining <= 0) {
+    return { ok: false, status: 400, error: `${team.name} purse is empty (0 PTS). Bidding is locked.` };
   }
 
   const stepInfo = getBidStepInfo(live, currentPlayer, config);
@@ -518,11 +522,15 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
       rtmCardsRemaining: metrics.rtmCardsRemaining,
       rtmUsed: Number(t.rtmUsed) || 0,
       hasOwnerPassword: Boolean(t.ownerPassHash),
+      allowedBuys: metrics.allowedBuys,
+      preFilledSlots: metrics.preFilledSlots,
+      soldCount: metrics.soldCount,
       filledSlots: metrics.filledSlots,
       openSlots: metrics.openSlots,
       retainedCount: metrics.retainedCount,
       reserveSlots: metrics.reserveSlots,
       reserveHeld: metrics.reserveHeld,
+      isBidLocked: metrics.isBidLocked,
       maxPermittedBid: metrics.maxPermittedBid,
       hasDuplicateSkill,
       roster: metrics.roster

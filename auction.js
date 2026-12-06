@@ -231,50 +231,55 @@
       throw new Error('Image file is too large. Please pick an image under 12MB.');
     }
 
-    const objUrl = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Could not decode the selected image file.'));
-        el.src = objUrl;
-      });
-
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Browser canvas is unavailable for image processing.');
-
-      let maxW = 360;
-      let maxH = 440;
-      const encodeAttempt = (wCap, hCap, format, quality) => {
-        const scale = Math.min(1, wCap / (img.naturalWidth || img.width || 1), hCap / (img.naturalHeight || img.height || 1));
-        canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width || 1) * scale));
-        canvas.height = Math.max(1, Math.round((img.naturalHeight || img.height || 1) * scale));
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        return canvas.toDataURL(format, quality);
-      };
-
-      let best = encodeAttempt(maxW, maxH, 'image/webp', 0.84);
-      if (!best.startsWith('data:image/webp')) {
-        best = encodeAttempt(maxW, maxH, 'image/jpeg', 0.84);
-      }
-      const qualities = [0.72, 0.58, 0.45];
-      for (const q of qualities) {
-        if (best.length <= 185000) break;
-        const fmt = best.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
-        best = encodeAttempt(maxW, maxH, fmt, q);
-      }
-      if (best.length > 210000) {
-        best = encodeAttempt(260, 320, 'image/jpeg', 0.62);
-      }
-      if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(best) || best.length > 218000) {
-        throw new Error('Compressed image still exceeded upload size limit. Please pick a simpler image.');
-      }
-      return best;
-    } finally {
-      URL.revokeObjectURL(objUrl);
+    const sourceDataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+      reader.readAsDataURL(file);
+    });
+    if (!sourceDataUrl) {
+      throw new Error('Could not read the selected image file.');
     }
+
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode the selected image file.'));
+      el.src = sourceDataUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Browser canvas is unavailable for image processing.');
+
+    let maxW = 360;
+    let maxH = 440;
+    const encodeAttempt = (wCap, hCap, format, quality) => {
+      const scale = Math.min(1, wCap / (img.naturalWidth || img.width || 1), hCap / (img.naturalHeight || img.height || 1));
+      canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width || 1) * scale));
+      canvas.height = Math.max(1, Math.round((img.naturalHeight || img.height || 1) * scale));
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL(format, quality);
+    };
+
+    let best = encodeAttempt(maxW, maxH, 'image/webp', 0.84);
+    if (!best.startsWith('data:image/webp')) {
+      best = encodeAttempt(maxW, maxH, 'image/jpeg', 0.84);
+    }
+    const qualities = [0.72, 0.58, 0.45];
+    for (const q of qualities) {
+      if (best.length <= 185000) break;
+      const fmt = best.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+      best = encodeAttempt(maxW, maxH, fmt, q);
+    }
+    if (best.length > 210000) {
+      best = encodeAttempt(260, 320, 'image/jpeg', 0.62);
+    }
+    if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(best) || best.length > 218000) {
+      throw new Error('Compressed image still exceeded upload size limit. Please pick a simpler image.');
+    }
+    return best;
   }
 
   function generatePeerId() {
@@ -1156,8 +1161,9 @@
     const buildSeatHtml = (t) => {
       const isActiveBidder = live.highestTeamId === t.id && (live.phase === 'BIDDING' || live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL');
       const isYours = currentAuction.viewerRole === 'owner' && currentAuction.claimedTeamId === t.id;
-      const isFull = Number(t.openSlots) <= 0;
-      const cls = ['auc-seat-pod', isActiveBidder ? 'active-bidder' : '', isYours ? 'is-yours' : '', isFull ? 'is-full' : '']
+      const isLocked = Number(t.openSlots) <= 0 || Number(t.purseRemaining) <= 0 || Boolean(t.isBidLocked);
+      const lockLabel = Number(t.openSlots) <= 0 ? 'FULL' : '0 PTS';
+      const cls = ['auc-seat-pod', isActiveBidder ? 'active-bidder' : '', isYours ? 'is-yours' : '', isLocked ? 'is-full' : '']
         .filter(Boolean)
         .join(' ');
       const purseCap = Math.max(1, Number(cfg.purseCap) || Number(t.purseTotal) || 1);
@@ -1172,7 +1178,10 @@
               <span class="auc-seat-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>
               <span class="auc-seat-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
             </div>
-            <span class="auc-pill-muted" style="padding:2px 6px; font-size:9px;">${escapeHtml(t.tag)}</span>
+            <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+              ${isLocked ? `<span class="auc-seat-lock-pill">${lockLabel}</span>` : ''}
+              <span class="auc-pill-muted" style="padding:2px 6px; font-size:9px;">${escapeHtml(t.tag)}</span>
+            </div>
           </div>
           <div class="auc-seat-meta">
             <strong>${purseRem.toLocaleString()}</strong>
@@ -1470,7 +1479,7 @@
       rulesBox.innerHTML = `
         <div class="auc-rule-row"><span>Total Purse Cap</span><strong>${fmtPts(cfg.purseCap)}</strong></div>
         <div class="auc-rule-row"><span>Squad Size</span><strong>${Number(cfg.squadSize)} Players</strong></div>
-        <div class="auc-rule-row"><span>Main / Unsold Base</span><strong>${Number(cfg.stdBasePrice).toLocaleString()} / ${Number(cfg.unsoldBasePrice).toLocaleString()} PTS</strong></div>
+        <div class="auc-rule-row"><span>Base Price (Main &amp; Unsold)</span><strong>${fmtPts(cfg.stdBasePrice)}</strong></div>
         <div class="auc-rule-row"><span>Mandatory Reserve / Slot</span><strong>${fmtPts(cfg.reservePerSlot)}</strong></div>
         <div class="auc-rule-row"><span>Max Retentions / RTM</span><strong>${Number(cfg.maxRetentions)} Retain / ${Number(cfg.maxRtmCards)} RTM</strong></div>
         <div class="auc-rule-row"><span>Bid Slabs</span><strong>${slabsStr}</strong></div>
@@ -1552,17 +1561,23 @@
 
   function getBidGuardReason(live, activeTeam, cfg) {
     const nextBid = Number(live?.nextBidAmount) || 0;
+    if (!activeTeam) {
+      if (!live || live.phase !== 'BIDDING' || !currentAuction?.currentPlayer) {
+        return live?.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
+      }
+      return 'Select or claim a franchise to bid.';
+    }
+    if (Number(activeTeam.openSlots) <= 0) {
+      return `Bidding Locked — Squad is full (${activeTeam.filledSlots}/${cfg?.squadSize || 4} slots filled).`;
+    }
+    if (Number(activeTeam.purseRemaining) <= 0) {
+      return 'Bidding Locked — Purse is empty (0 PTS left).';
+    }
     if (!live || live.phase !== 'BIDDING' || !currentAuction?.currentPlayer) {
       return live?.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
     }
-    if (!activeTeam) {
-      return 'Select or claim a franchise to bid.';
-    }
     if (live.highestTeamId === activeTeam.id) {
       return 'Your team already holds the highest bid.';
-    }
-    if (Number(activeTeam.openSlots) <= 0) {
-      return `Squad complete (${cfg?.squadSize}/${cfg?.squadSize} slots filled).`;
     }
     if (nextBid > Number(activeTeam.maxPermittedBid || 0)) {
       return `Exceeds Max Permitted Bid (${fmtPts(activeTeam.maxPermittedBid)} after ${fmtPts(activeTeam.reserveHeld)} mandatory reserve).`;
@@ -1581,11 +1596,13 @@
     const allowMgmt = PORTAL_MODE === 'management' && role === 'management';
     if (!allowOwner && !allowMgmt) {
       deck.style.display = 'none';
+      deck.classList.remove('is-locked');
       return;
     }
 
     if (teams.length === 0) {
       deck.style.display = 'none';
+      deck.classList.remove('is-locked');
       return;
     }
 
@@ -1613,13 +1630,14 @@
 
     if (!activeTeam) {
       deck.style.display = 'none';
+      deck.classList.remove('is-locked');
       return;
     }
 
     const cfg = currentAuction.config || {};
     setElText('auc-deck-team-name', activeTeam.name);
     setElText('auc-deck-purse', fmtPts(activeTeam.purseRemaining));
-    setElText('auc-deck-slots', `${activeTeam.openSlots} / ${cfg.squadSize} OPEN`);
+    setElText('auc-deck-slots', `${activeTeam.filledSlots}/${cfg.squadSize} (${activeTeam.openSlots} OPEN)`);
     setElText('auc-deck-reserve', fmtPts(activeTeam.reserveHeld));
     setElText('auc-deck-max-bid', fmtPts(activeTeam.maxPermittedBid));
     setElText('auc-deck-rtm', `${activeTeam.rtmCardsRemaining} LEFT`);
@@ -1630,20 +1648,27 @@
     const guardEl = document.getElementById('auc-bid-guard-msg');
     const nextBid = Number(live.nextBidAmount) || 0;
 
+    const isTeamLocked = Number(activeTeam.openSlots) <= 0 || Number(activeTeam.purseRemaining) <= 0 || Boolean(activeTeam.isBidLocked);
+    deck.classList.toggle('is-locked', isTeamLocked);
+
     const guardReason = getBidGuardReason(live, activeTeam, cfg);
-    const blocked = Boolean(guardReason) || isBidSubmitting;
+    const blocked = Boolean(guardReason) || isTeamLocked || isBidSubmitting;
 
     if (bidBtn) {
       bidBtn.disabled = blocked;
       bidBtn.classList.toggle('auc-btn-loading', isBidSubmitting && activeBidSubmitMode === 'standard');
-      const labelText = live.isOpeningBid
+      const labelText = isTeamLocked
+        ? 'BIDDING LOCKED'
+        : live.isOpeningBid
         ? `BID BASE (${fmtPts(nextBid)})`
         : `+${Number(live.nextBidIncrement || 0).toLocaleString()} → ${fmtPts(nextBid)}`;
       const labelEl = bidBtn.querySelector('#btn-place-bid-label');
       if (labelEl) {
         labelEl.textContent = labelText;
+        const kbdEl = bidBtn.querySelector('.auc-kbd-hint');
+        if (kbdEl) kbdEl.style.display = isTeamLocked ? 'none' : '';
       } else if (PORTAL_MODE === 'owner') {
-        bidBtn.innerHTML = `<span id="btn-place-bid-label">${escapeHtml(labelText)}</span><kbd class="auc-kbd-hint" aria-hidden="true">B</kbd>`;
+        bidBtn.innerHTML = `<span id="btn-place-bid-label">${escapeHtml(labelText)}</span><kbd class="auc-kbd-hint" aria-hidden="true"${isTeamLocked ? ' style="display:none;"' : ''}>B</kbd>`;
       } else {
         bidBtn.textContent = labelText;
       }
@@ -1690,7 +1715,13 @@
       .map((t) => {
         const isClaimed = PORTAL_MODE === 'owner' && currentAuction.viewerRole === 'owner' && currentAuction.claimedTeamId === t.id;
         const isLeading = live.highestTeamId === t.id;
-        const rosterHtml =
+        const isLocked = Number(t.openSlots) <= 0 || Number(t.purseRemaining) <= 0 || Boolean(t.isBidLocked);
+        const preRetainCount = Math.max(0, Number(t.preFilledSlots) || 0);
+        const preRetainRow =
+          preRetainCount > 0
+            ? `<div class="auc-tc-preretain"><span>${preRetainCount} Pre-Retained Slot${preRetainCount > 1 ? 's' : ''} (Set by Management)</span><strong>Pre-Filled</strong></div>`
+            : '';
+        const signedHtml =
           t.roster && t.roster.length > 0
             ? t.roster
                 .map(
@@ -1717,6 +1748,10 @@
                   }
                 )
                 .join('')
+            : '';
+        const rosterHtml =
+          preRetainRow || signedHtml
+            ? preRetainRow + signedHtml
             : '<div class="auc-muted-empty" style="padding:6px 0;">No players signed yet</div>';
 
         return `
@@ -1730,6 +1765,7 @@
                 </div>
               </div>
               <div style="display:flex; gap:6px; align-items:center;">
+                ${isLocked ? '<span class="auc-pill-muted" style="font-size:9px; color:#fda4af; border:1px solid rgba(244,63,94,0.35);">LOCKED</span>' : ''}
                 ${isClaimed ? '<span class="auc-role-badge owner" style="font-size:9px;">YOUR TEAM</span>' : ''}
                 ${isLeading ? '<span class="auc-role-badge management" style="font-size:9px;">LEADING</span>' : ''}
                 ${PORTAL_MODE === 'owner' && !isClaimed && t.hasOwnerPassword ? `<button type="button" class="auc-btn-ghost" data-auc-action="quick-claim-team" data-team-id="${escapeHtml(t.id)}">Claim</button>` : ''}
@@ -1855,6 +1891,11 @@
       if (old) prevSel.value = old;
     }
 
+    const allowedBuysInput = document.getElementById('mgmt-team-allowed-buys');
+    if (allowedBuysInput) {
+      allowedBuysInput.max = String(cfg.squadSize ?? 30);
+    }
+
     // Management Teams List
     const teamsListEl = document.getElementById('auc-mgmt-teams-list');
     if (teamsListEl) {
@@ -1867,7 +1908,7 @@
               <div class="auc-mgmt-team-row">
                 <div>
                   <strong>${escapeHtml(t.name)}</strong> (${escapeHtml(t.tag)})
-                  <div style="font-size:11px; color:#94a3b8;">Purse: ${fmtPts(t.purseRemaining)} &bull; RTM: ${t.rtmCardsRemaining} &bull; ${t.hasOwnerPassword ? 'Password Protected' : 'No Password'}</div>
+                  <div style="font-size:11px; color:#94a3b8;">Purse: ${fmtPts(t.purseRemaining)} &bull; Slots: ${t.filledSlots}/${cfg.squadSize} (${t.openSlots} buys left${t.preFilledSlots > 0 ? ` • ${t.preFilledSlots} Pre-Retained` : ''}) &bull; RTM: ${t.rtmCardsRemaining} &bull; ${t.hasOwnerPassword ? 'Password Protected' : 'No Password'}</div>
                 </div>
                 <div style="display:flex; gap:6px;">
                   <button type="button" class="auc-btn-ghost" data-auc-action="edit-team" data-team-id="${escapeHtml(t.id)}">Edit</button>
@@ -1886,7 +1927,7 @@
       setElVal('rule-purse-cap', cfg.purseCap ?? 60000);
       setElVal('rule-squad-size', cfg.squadSize ?? 4);
       setElVal('rule-std-base', cfg.stdBasePrice ?? 2000);
-      setElVal('rule-unsold-base', cfg.unsoldBasePrice ?? 1000);
+      setElVal('rule-unsold-base', cfg.unsoldBasePrice ?? cfg.stdBasePrice ?? 2000);
       setElVal('rule-reserve-slot', cfg.reservePerSlot ?? 2000);
       setElVal('rule-max-retentions', cfg.maxRetentions ?? 1);
       setElVal('rule-max-rtm', cfg.maxRtmCards ?? 1);
@@ -2567,7 +2608,8 @@
           ownerPassword: document.getElementById('mgmt-team-pass')?.value || '',
           purseTotal: document.getElementById('mgmt-team-purse')?.value || '',
           purseRemaining: document.getElementById('mgmt-team-purse-rem')?.value || '',
-          rtmCardsRemaining: document.getElementById('mgmt-team-rtm')?.value || ''
+          rtmCardsRemaining: document.getElementById('mgmt-team-rtm')?.value || '',
+          allowedBuys: document.getElementById('mgmt-team-allowed-buys')?.value ?? ''
         });
         setElVal('mgmt-team-edit-id', '');
         setElVal('mgmt-team-name', '');
@@ -2576,6 +2618,7 @@
         setElVal('mgmt-team-purse', '');
         setElVal('mgmt-team-purse-rem', '');
         setElVal('mgmt-team-rtm', '');
+        setElVal('mgmt-team-allowed-buys', '');
         setElDisplay('btn-mgmt-cancel-team', 'none');
         renderAll();
         showToast('Franchise saved.', 'success');
@@ -2592,6 +2635,7 @@
       setElVal('mgmt-team-purse', '');
       setElVal('mgmt-team-purse-rem', '');
       setElVal('mgmt-team-rtm', '');
+      setElVal('mgmt-team-allowed-buys', '');
       setElDisplay('btn-mgmt-cancel-team', 'none');
     });
 
@@ -2611,6 +2655,7 @@
         setElVal('mgmt-team-purse', tm.purseTotal ?? '');
         setElVal('mgmt-team-purse-rem', tm.purseRemaining ?? '');
         setElVal('mgmt-team-rtm', tm.rtmCardsRemaining ?? '');
+        setElVal('mgmt-team-allowed-buys', tm.allowedBuys ?? '');
         setElDisplay('btn-mgmt-cancel-team', 'inline-flex');
       } else if (act === 'delete-team') {
         if (!window.confirm('Delete this franchise? Its players will return to the pool.')) return;
