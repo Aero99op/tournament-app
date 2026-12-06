@@ -587,11 +587,22 @@ export default async function handler(req, res) {
         return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
       }
 
+      const config = normalizeConfig(auction.config);
+      const rtmTeam = (auction.teams || []).find((t) => t.id === live.rtmTeamId);
+      const metrics = rtmTeam ? computeTeamMetrics(rtmTeam, auction.players, config, live.roundType) : null;
+
       if (live.phase === 'RTM_PENDING' && (decision === 'MATCH' || decision === 'EXERCISE')) {
-        if (live.rtmCounterAllowed) {
+        if (!metrics || metrics.rtmCardsRemaining <= 0 || metrics.openSlots <= 0 || metrics.maxPermittedBid < Number(live.currentBid)) {
+          return res.status(400).json({ error: 'RTM team no longer has an eligible RTM Card, open slot, or permitted budget to match.' });
+        }
+        const bidderTeam = (auction.teams || []).find((t) => t.id === live.highestTeamId);
+        const bidderMetrics = bidderTeam ? computeTeamMetrics(bidderTeam, auction.players, config, live.roundType) : null;
+        const canBidderRaise = Boolean(bidderMetrics && bidderMetrics.maxPermittedBid > Number(live.currentBid));
+
+        if (live.rtmCounterAllowed && canBidderRaise) {
           live.phase = 'RTM_COUNTER';
           const currentPlayer = (auction.players || []).find((p) => p.id === live.currentPlayerId);
-          live.lastEventMsg = `RTM MATCHED by ${live.rtmTeamName}! ${live.highestTeamName} gets ONE final counter-bid chance for ${currentPlayer?.name || 'player'}.`;
+          live.lastEventMsg = `IPL RTM EXERCISED by ${live.rtmTeamName}! ${live.highestTeamName} gets ONE final chance to raise above ${Number(live.currentBid).toLocaleString()} PTS for ${currentPlayer?.name || 'player'} (or Pass).`;
           auction.live_state = live;
           auction = await persistAuction(auction, supabaseKey);
           return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
@@ -602,11 +613,8 @@ export default async function handler(req, res) {
       }
 
       if (live.phase === 'RTM_FINAL' && (decision === 'ACCEPT' || decision === 'MATCH')) {
-        const config = normalizeConfig(auction.config);
-        const rtmTeam = (auction.teams || []).find((t) => t.id === live.rtmTeamId);
-        const metrics = rtmTeam ? computeTeamMetrics(rtmTeam, auction.players, config, live.roundType) : null;
-        if (!metrics || metrics.maxPermittedBid < Number(live.currentBid)) {
-          return res.status(400).json({ error: 'RTM team lacks sufficient max permitted bid to match the raised price.' });
+        if (!metrics || metrics.rtmCardsRemaining <= 0 || metrics.openSlots <= 0 || metrics.maxPermittedBid < Number(live.currentBid)) {
+          return res.status(400).json({ error: 'RTM team lacks sufficient max permitted bid, slot, or RTM Card to match the raised price.' });
         }
         finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
         auction = await persistAuction(auction, supabaseKey);
@@ -636,9 +644,10 @@ export default async function handler(req, res) {
         return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
       }
 
+      const prevBid = Number(live.currentBid);
       const counterAmount = Math.floor(Number(body.counterAmount));
-      if (!Number.isFinite(counterAmount) || counterAmount <= Number(live.currentBid)) {
-        return res.status(400).json({ error: `Counter-bid must be greater than ${Number(live.currentBid).toLocaleString()} PTS.` });
+      if (!Number.isFinite(counterAmount) || counterAmount <= prevBid) {
+        return res.status(400).json({ error: `Counter-bid must be greater than ${prevBid.toLocaleString()} PTS.` });
       }
 
       const config = normalizeConfig(auction.config);
@@ -668,14 +677,15 @@ export default async function handler(req, res) {
       const rtmTeam = (auction.teams || []).find((t) => t.id === live.rtmTeamId);
       const rtmMetrics = rtmTeam ? computeTeamMetrics(rtmTeam, auction.players, config, live.roundType) : null;
       if (!rtmMetrics || rtmMetrics.maxPermittedBid < counterAmount) {
-        // RTM team cannot afford counter-raise -> highest bidder wins immediately at counterAmount!
+        // RTM team cannot afford counter-raise -> highest bidder wins immediately at counterAmount and RTM card is preserved!
         finalizePlayerSale(auction, live.highestTeamId, counterAmount, false, Date.now());
         auction = await persistAuction(auction, supabaseKey);
         return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
       }
 
+      const origBid = Number(live.rtmOriginalBid || prevBid);
       live.phase = 'RTM_FINAL';
-      live.lastEventMsg = `${live.highestTeamName} raised final price to ${counterAmount.toLocaleString()} PTS! Waiting for ${live.rtmTeamName} final Accept/Decline.`;
+      live.lastEventMsg = `${live.highestTeamName} raised final price from ${origBid.toLocaleString()} to ${counterAmount.toLocaleString()} PTS! Waiting for ${live.rtmTeamName} to Accept via RTM or Decline (keeps RTM Card).`;
       auction.live_state = live;
       auction = await persistAuction(auction, supabaseKey);
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
@@ -1202,7 +1212,13 @@ export default async function handler(req, res) {
         // Refund prior purse if player was already RETAINED or SOLD
         if ((player.status === 'RETAINED' || player.status === 'SOLD') && player.soldToTeamId) {
           const oldTeam = teams.find((t) => t.id === player.soldToTeamId);
-          if (oldTeam) oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+          if (oldTeam) {
+            oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+            if (player.viaRtm) {
+              oldTeam.rtmCardsRemaining = (Number(oldTeam.rtmCardsRemaining) || 0) + 1;
+              oldTeam.rtmUsed = Math.max(0, (Number(oldTeam.rtmUsed) || 0) - 1);
+            }
+          }
         }
 
         if (!body.retainForTeamId) {
@@ -1246,7 +1262,13 @@ export default async function handler(req, res) {
       if (body.manualStatus === 'POOL' || body.manualStatus === 'UNSOLD') {
         if ((player.status === 'RETAINED' || player.status === 'SOLD') && player.soldToTeamId) {
           const oldTeam = teams.find((t) => t.id === player.soldToTeamId);
-          if (oldTeam) oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+          if (oldTeam) {
+            oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+            if (player.viaRtm) {
+              oldTeam.rtmCardsRemaining = (Number(oldTeam.rtmCardsRemaining) || 0) + 1;
+              oldTeam.rtmUsed = Math.max(0, (Number(oldTeam.rtmUsed) || 0) - 1);
+            }
+          }
         }
         player.status = body.manualStatus;
         player.soldToTeamId = null;
@@ -1258,7 +1280,13 @@ export default async function handler(req, res) {
       if (body.manualSoldTeamId) {
         if ((player.status === 'RETAINED' || player.status === 'SOLD') && player.soldToTeamId) {
           const oldTeam = teams.find((t) => t.id === player.soldToTeamId);
-          if (oldTeam) oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+          if (oldTeam) {
+            oldTeam.purseRemaining = (Number(oldTeam.purseRemaining) || 0) + (Number(player.soldPrice) || 0);
+            if (player.viaRtm) {
+              oldTeam.rtmCardsRemaining = (Number(oldTeam.rtmCardsRemaining) || 0) + 1;
+              oldTeam.rtmUsed = Math.max(0, (Number(oldTeam.rtmUsed) || 0) - 1);
+            }
+          }
         }
         const targetTeam = teams.find((t) => t.id === body.manualSoldTeamId);
         if (!targetTeam) return res.status(404).json({ error: 'Target team not found.' });
@@ -1356,16 +1384,24 @@ export default async function handler(req, res) {
           auction.live_state = live;
         }
       } else if (cmd === 'FORCE_SOLD') {
+        if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
+          return res.status(400).json({ error: 'IPL RTM decision is active — use the RTM banner controls above to accept, raise, or decline.' });
+        }
         if (live.highestTeamId) {
-          finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, nowMs);
+          settleCurrentLot(auction, nowMs);
         } else {
           markCurrentPlayerUnsold(auction, nowMs);
         }
       } else if (cmd === 'FORCE_UNSOLD') {
+        if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
+          return res.status(400).json({ error: 'IPL RTM decision is active — resolve or decline RTM first.' });
+        }
         markCurrentPlayerUnsold(auction, nowMs);
       } else if (cmd === 'NEXT_PLAYER') {
         if (live.phase === 'BIDDING' || live.phase === 'PAUSED') {
           settleCurrentLot(auction, nowMs);
+        } else if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
+          return res.status(400).json({ error: 'Complete or decline the active IPL RTM decision before advancing to the next player.' });
         } else {
           presentNextPlayer(auction, nowMs);
         }
@@ -1382,16 +1418,23 @@ export default async function handler(req, res) {
             curP.status = live.roundType === 'UNSOLD' ? 'UNSOLD_QUEUE' : 'POOL';
           }
         }
-        // Refund if re-auctioning someone previously SOLD/RETAINED
+        // Refund purse and RTM card if re-auctioning someone previously SOLD/RETAINED
         if ((target.status === 'SOLD' || target.status === 'RETAINED') && target.soldToTeamId) {
           const oldTm = (auction.teams || []).find((t) => t.id === target.soldToTeamId);
-          if (oldTm) oldTm.purseRemaining = (Number(oldTm.purseRemaining) || 0) + (Number(target.soldPrice) || 0);
+          if (oldTm) {
+            oldTm.purseRemaining = (Number(oldTm.purseRemaining) || 0) + (Number(target.soldPrice) || 0);
+            if (target.viaRtm) {
+              oldTm.rtmCardsRemaining = (Number(oldTm.rtmCardsRemaining) || 0) + 1;
+              oldTm.rtmUsed = Math.max(0, (Number(oldTm.rtmUsed) || 0) - 1);
+            }
+          }
         }
 
         target.status = 'ON_BLOCK';
         target.soldToTeamId = null;
         target.soldToTeamName = '';
         target.soldPrice = 0;
+        target.viaRtm = false;
         const roundType = live.roundType === 'UNSOLD' ? 'UNSOLD' : 'MAIN';
         const base = getEffectivePlayerBasePrice(target, config);
 
@@ -1405,6 +1448,8 @@ export default async function handler(req, res) {
         live.rtmTeamId = null;
         live.rtmTeamName = '';
         live.rtmOriginalBidderId = null;
+        live.rtmOriginalBid = 0;
+        live.rtmCounterAllowed = false;
         live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
         live.lastEventMsg = `Management brought ${target.name} directly to the Bidding Table (${base.toLocaleString()} PTS).`;
         auction.status = roundType === 'UNSOLD' ? 'UNSOLD_ROUND' : 'LIVE';

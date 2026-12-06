@@ -60,6 +60,12 @@ export function normalizeConfig(raw = {}) {
     return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
   };
 
+  const DEFAULT_MEGA_BID_SLABS = [
+    { upTo: 10000, increment: 500, label: 'Base & Opening Tier' },
+    { upTo: 30000, increment: 1000, label: 'Mid & Competitive Tier' },
+    { upTo: 60000, increment: 2500, label: 'High-Cap & Marquee Tier' }
+  ];
+
   let bidSlabs = [];
   if (Array.isArray(raw.bidSlabs) && raw.bidSlabs.length > 0) {
     bidSlabs = raw.bidSlabs
@@ -70,8 +76,17 @@ export function normalizeConfig(raw = {}) {
       }))
       .sort((a, b) => a.upTo - b.upTo);
   }
-  if (bidSlabs.length === 0) {
-    bidSlabs = [{ upTo: 1000000, increment: toPosInt(raw.flatIncrement, 500, 1), label: 'Standard Increment' }];
+  const isLegacySingleSlab =
+    bidSlabs.length === 1 &&
+    bidSlabs[0].upTo === 1000000 &&
+    bidSlabs[0].increment === 500 &&
+    bidSlabs[0].label === 'Standard Increment';
+  if (isLegacySingleSlab || bidSlabs.length === 0) {
+    if (bidSlabs.length === 0 && raw.flatIncrement !== undefined && raw.flatIncrement !== null && String(raw.flatIncrement).trim() !== '') {
+      bidSlabs = [{ upTo: 1000000, increment: toPosInt(raw.flatIncrement, 500, 1), label: 'Standard Increment' }];
+    } else {
+      bidSlabs = DEFAULT_MEGA_BID_SLABS.map((s) => ({ ...s }));
+    }
   }
 
   const stdBasePrice = toNonNegInt(raw.stdBasePrice, 2000);
@@ -112,6 +127,7 @@ export function createDefaultLiveState() {
     rtmTeamId: null,
     rtmTeamName: '',
     rtmOriginalBidderId: null,
+    rtmOriginalBid: 0,
     rtmCounterAllowed: false,
     roundEndsAt: null,
     pausedRemainingSec: 0,
@@ -181,14 +197,15 @@ export function getBidStepInfo(liveState, player, config) {
     return {
       isOpeningBid: true,
       increment: 0,
-      nextBidAmount: basePrice
+      nextBidAmount: basePrice,
+      tierLabel: 'Base & Opening Tier'
     };
   }
 
   const currentBid = Math.max(0, Number(liveState.currentBid) || 0);
   const slabs = Array.isArray(config?.bidSlabs) && config.bidSlabs.length > 0
     ? [...config.bidSlabs].sort((a, b) => a.upTo - b.upTo)
-    : [{ upTo: 1000000, increment: 500 }];
+    : [{ upTo: 10000, increment: 500, label: 'Base & Opening Tier' }];
 
   let chosen = slabs[slabs.length - 1];
   for (const slab of slabs) {
@@ -201,7 +218,8 @@ export function getBidStepInfo(liveState, player, config) {
   return {
     isOpeningBid: false,
     increment: inc,
-    nextBidAmount: currentBid + inc
+    nextBidAmount: currentBid + inc,
+    tierLabel: chosen.label || ''
   };
 }
 
@@ -246,6 +264,7 @@ export function presentNextPlayer(auction, nowMs = Date.now()) {
     live.rtmTeamId = null;
     live.rtmTeamName = '';
     live.rtmOriginalBidderId = null;
+    live.rtmOriginalBid = 0;
     live.rtmCounterAllowed = false;
     live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
     live.pausedRemainingSec = 0;
@@ -286,6 +305,7 @@ export function presentNextPlayer(auction, nowMs = Date.now()) {
     live.rtmTeamId = null;
     live.rtmTeamName = '';
     live.rtmOriginalBidderId = null;
+    live.rtmOriginalBid = 0;
     live.rtmCounterAllowed = false;
     live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
     live.pausedRemainingSec = 0;
@@ -360,7 +380,7 @@ export function settleCurrentLot(auction, nowMs = Date.now()) {
   const players = Array.isArray(auction.players) ? auction.players : [];
   const live = auction.live_state || createDefaultLiveState();
 
-  if (live.phase !== 'BIDDING' || !live.currentPlayerId) return auction;
+  if ((live.phase !== 'BIDDING' && live.phase !== 'PAUSED') || !live.currentPlayerId) return auction;
   const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
   if (!currentPlayer) return presentNextPlayer(auction, nowMs);
 
@@ -368,7 +388,7 @@ export function settleCurrentLot(auction, nowMs = Date.now()) {
     return markCurrentPlayerUnsold(auction, nowMs);
   }
 
-  // Check IPL-style RTM eligibility (released player whose previous franchise can match)
+  // Check IPL 2025 RTM eligibility (released player whose previous franchise has RTM Card, slot, and budget)
   const prevTeamId = currentPlayer.previousTeamId;
   if (prevTeamId && prevTeamId !== live.highestTeamId) {
     const prevTeam = teams.find((t) => t.id === prevTeamId);
@@ -379,9 +399,11 @@ export function settleCurrentLot(auction, nowMs = Date.now()) {
         live.rtmTeamId = prevTeam.id;
         live.rtmTeamName = prevTeam.name;
         live.rtmOriginalBidderId = live.highestTeamId;
+        live.rtmOriginalBid = Number(live.currentBid);
         live.rtmCounterAllowed = true;
         live.roundEndsAt = null;
-        live.lastEventMsg = `RTM PROMPT: ${prevTeam.name} may exercise their RTM Card for ${currentPlayer.name} (${Number(live.currentBid).toLocaleString()} PTS).`;
+        live.pausedRemainingSec = 0;
+        live.lastEventMsg = `IPL RTM TRIGGERED: ${prevTeam.name} may exercise RTM (${metrics.rtmCardsRemaining} card left) to match ${live.highestTeamName}'s ${Number(live.currentBid).toLocaleString()} PTS bid for ${currentPlayer.name}.`;
         auction.live_state = live;
         return auction;
       }
@@ -433,26 +455,16 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount =
     return { ok: false, status: 400, error: `${team.name} purse is empty (0 PTS). Bidding is locked.` };
   }
 
-  const stepInfo = getBidStepInfo(live, currentPlayer, config);
-  const minValidBid = stepInfo.nextBidAmount;
-  let nextBid = minValidBid;
-  let isCustomJump = false;
-
   if (customAmount !== null && customAmount !== undefined && String(customAmount).trim() !== '') {
-    const parsed = Math.floor(Number(customAmount));
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      return { ok: false, status: 400, error: 'Please enter a valid numeric custom bid amount.' };
-    }
-    if (parsed < minValidBid) {
-      return {
-        ok: false,
-        status: 400,
-        error: `Custom bid must be at least ${minValidBid.toLocaleString()} PTS.`
-      };
-    }
-    nextBid = parsed;
-    isCustomJump = parsed > minValidBid;
+    return {
+      ok: false,
+      status: 400,
+      error: 'Custom bid is only allowed during the IPL RTM Final Counter-Raise phase. Normal bidding follows fixed bid slab increments.'
+    };
   }
+
+  const stepInfo = getBidStepInfo(live, currentPlayer, config);
+  const nextBid = stepInfo.nextBidAmount;
 
   if (nextBid > metrics.maxPermittedBid) {
     return {
@@ -472,7 +484,6 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount =
       teamTag: team.tag || team.name.slice(0, 4).toUpperCase(),
       teamColor: team.color || '#22d3ee',
       amount: nextBid,
-      note: isCustomJump ? 'CUSTOM BID' : undefined,
       at: new Date(nowMs).toISOString()
     },
     ...(Array.isArray(live.bidHistory) ? live.bidHistory.slice(0, 29) : [])
@@ -480,7 +491,7 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount =
 
   const resetSec = Math.max(5, Number(config.lotDurationSec) || 60);
   live.roundEndsAt = new Date(nowMs + resetSec * 1000).toISOString();
-  live.lastEventMsg = `${team.name} ${isCustomJump ? 'custom bids' : 'bids'} ${nextBid.toLocaleString()} PTS for ${currentPlayer?.name || 'player'} — timer reset to ${resetSec}s.`;
+  live.lastEventMsg = `${team.name} bids ${nextBid.toLocaleString()} PTS for ${currentPlayer?.name || 'player'} — timer reset to ${resetSec}s.`;
   auction.live_state = live;
 
   return { ok: true, amount: nextBid };
@@ -566,6 +577,7 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
       ...live,
       nextBidAmount: stepInfo.nextBidAmount,
       nextBidIncrement: stepInfo.increment,
+      nextBidTierLabel: stepInfo.tierLabel || '',
       isOpeningBid: stepInfo.isOpeningBid
     },
     currentPlayer

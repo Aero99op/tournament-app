@@ -832,46 +832,34 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
     assert.equal(bidDhu1.statusCode, 200);
     assert.equal(bidDhu1.body.amount, 2500);
 
-    // Custom bid below minimum step (3000) rejected
-    const badCustomLow = createRes();
-    await auctionHandler(
-      createReq({
-        method: 'POST',
-        url: '/api/auction',
-        headers: { cookie: phxCookie },
-        body: { action: 'place-bid', auctionId: aucId, customAmount: 2700 }
-      }),
-      badCustomLow
-    );
-    assert.equal(badCustomLow.statusCode, 400);
+    // Custom bids during normal BIDDING phase are rejected (400 — allowed only during RTM_COUNTER)
+    for (const badCustom of [2700, 3500, 56000]) {
+      const badCustomRes = createRes();
+      await auctionHandler(
+        createReq({
+          method: 'POST',
+          url: '/api/auction',
+          headers: { cookie: phxCookie },
+          body: { action: 'place-bid', auctionId: aucId, customAmount: badCustom }
+        }),
+        badCustomRes
+      );
+      assert.equal(badCustomRes.statusCode, 400);
+    }
 
-    // Custom bid exceeding Mandatory Reserve cap (54,000 max) rejected
-    const badCustomReserve = createRes();
-    await auctionHandler(
-      createReq({
-        method: 'POST',
-        url: '/api/auction',
-        headers: { cookie: phxCookie },
-        body: { action: 'place-bid', auctionId: aucId, customAmount: 56000 }
-      }),
-      badCustomReserve
-    );
-    assert.equal(badCustomReserve.statusCode, 400);
-
-    // Valid custom jump bid to 3,500 PTS
+    // Valid standard slab increment bid by Phoenix to 3,000 PTS (+500 slab)
     const bidPhx2 = createRes();
     await auctionHandler(
       createReq({
         method: 'POST',
         url: '/api/auction',
         headers: { cookie: phxCookie },
-        body: { action: 'place-bid', auctionId: aucId, customAmount: 3500 }
+        body: { action: 'place-bid', auctionId: aucId }
       }),
       bidPhx2
     );
     assert.equal(bidPhx2.statusCode, 200);
-    assert.equal(bidPhx2.body.amount, 3500);
-    assert.equal(bidPhx2.body.auction.liveState.bidHistory[0].note, 'CUSTOM BID');
+    assert.equal(bidPhx2.body.amount, 3000);
 
     // 7. Management clicks NEXT_PLAYER (or timer expires) -> Released_Star enters RTM_PENDING for Team Dhurandhar!
     const triggerRtm = createRes();
@@ -1864,11 +1852,15 @@ test('Mega Auction: Full 1-Minute Reset on Every Bid, Auto-Sold/Unsold Expiry & 
   assert.equal(b2.ok, true);
   assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), tBid2 + 60_000);
 
-  // 6. Custom jump bid by Team Alpha at t0 + 150s resets timer to full +60s
+  // 6. Custom jump bid rejected during normal bidding; standard slab bid by Team Alpha at t0 + 150s resets timer to full +60s
   const tBid3 = t0 + 150_000;
-  const b3 = placeTeamBid(auction, 'tm_a', tBid3, 8000);
+  const badCustomNormal = placeTeamBid(auction, 'tm_a', tBid3, 8000);
+  assert.equal(badCustomNormal.ok, false);
+  assert.equal(badCustomNormal.status, 400);
+
+  const b3 = placeTeamBid(auction, 'tm_a', tBid3);
   assert.equal(b3.ok, true);
-  assert.equal(b3.amount, 8000);
+  assert.equal(b3.amount, 3000);
   assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), tBid3 + 60_000);
 
   // 7. 59s after final bid -> still open; 60s after final bid -> SOLD + Player_Two presented with fresh 60s
@@ -1882,7 +1874,7 @@ test('Mega Auction: Full 1-Minute Reset on Every Bid, Auto-Sold/Unsold Expiry & 
   const pl1 = auction.players.find((p) => p.id === 'pl_1');
   assert.equal(pl1.status, 'SOLD');
   assert.equal(pl1.soldToTeamId, 'tm_a');
-  assert.equal(pl1.soldPrice, 8000);
+  assert.equal(pl1.soldPrice, 3000);
   assert.equal(auction.live_state.currentPlayerId, 'pl_2');
   assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), settleTime + 60_000);
 
@@ -1905,6 +1897,421 @@ test('Mega Auction: Full 1-Minute Reset on Every Bid, Auto-Sold/Unsold Expiry & 
   assert.equal(typeof clientView.serverNow, 'number');
   assert.ok(Number.isFinite(clientView.serverNow));
 });
+
+test('Mega Auction: Official IPL 2025 RTM Flow — FORCE_SOLD Trigger, Counter-Raise & Decline Preserves Card, Maxed-Out Bidder Auto-Finalize, RTM Refund on Revert', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    const cr = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'create-auction', title: 'IPL 2025 RTM Rules Audit', managementPassword: 'MgmtRtm#Password', useCplPreset: false }
+      }),
+      cr
+    );
+    assert.equal(cr.statusCode, 201);
+    const aucId = cr.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(cr);
+
+    const cfgRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'update-config',
+          auctionId: aucId,
+          syncTeamsToConfig: true,
+          config: {
+            purseCap: 20000,
+            squadSize: 4,
+            stdBasePrice: 2000,
+            reservePerSlot: 2000,
+            maxRetentions: 1,
+            maxRtmCards: 1,
+            lotDurationSec: 60,
+            timerResetMode: 'full_lot',
+            bidSlabs: [{ upTo: 100000, increment: 500, label: 'Flat 500' }]
+          }
+        }
+      }),
+      cfgRes
+    );
+    assert.equal(cfgRes.statusCode, 200);
+
+    const addTeam = async (name, tag, pass, customPurse) => {
+      const r = createRes();
+      await auctionHandler(
+        createReq({
+          method: 'POST',
+          url: '/api/auction',
+          headers: { cookie: mgmtCookie },
+          body: {
+            action: 'upsert-team',
+            auctionId: aucId,
+            name,
+            tag,
+            ownerPassword: pass,
+            purseTotal: customPurse,
+            purseRemaining: customPurse
+          }
+        }),
+        r
+      );
+      assert.equal(r.statusCode, 200);
+      return r.body.auction.teams.find((t) => t.tag === tag);
+    };
+
+    // Alpha: 20k purse (14k max bid, 1 RTM); Bravo: 30k purse (24k max bid); Charlie: 8k purse (exact 2k max bid)
+    const alpha = await addTeam('Alpha Former', 'ALP', 'alpha-pass', 20000);
+    const bravo = await addTeam('Bravo Whale', 'BRV', 'bravo-pass', 30000);
+    const charlie = await addTeam('Charlie Capped', 'CHR', 'charlie-pass', 8000);
+
+    const claimTeam = async (teamId, pass) => {
+      const r = createRes();
+      await auctionHandler(
+        createReq({ method: 'POST', url: '/api/auction', body: { action: 'unlock-owner', auctionId: aucId, portal: 'owner', teamId, password: pass } }),
+        r
+      );
+      assert.equal(r.statusCode, 200);
+      return extractCookiesHeader(r);
+    };
+    const alphaCookie = await claimTeam(alpha.id, 'alpha-pass');
+    const bravoCookie = await claimTeam(bravo.id, 'bravo-pass');
+    const charlieCookie = await claimTeam(charlie.id, 'charlie-pass');
+
+    const pAddRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          players: [
+            { name: 'RTM_RaiseDecline', uid: '501', previousTeamId: alpha.id, previousPrice: 5000 },
+            { name: 'RTM_PricedOut', uid: '502', previousTeamId: alpha.id, previousPrice: 5000 },
+            { name: 'RTM_PassRefund', uid: '503', previousTeamId: alpha.id, previousPrice: 4000 },
+            { name: 'RTM_BidderMaxed', uid: '504', previousTeamId: alpha.id, previousPrice: 3000 }
+          ]
+        }
+      }),
+      pAddRes
+    );
+    assert.equal(pAddRes.statusCode, 200);
+
+    // Start auction -> presents RTM_RaiseDecline
+    const startRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'START' } }),
+      startRes
+    );
+    assert.equal(startRes.statusCode, 200);
+    assert.equal(startRes.body.auction.currentPlayer.name, 'RTM_RaiseDecline');
+
+    // Standard slab bidding reaches 3,000 (Bravo 2,000 -> Alpha 2,500 -> Bravo 3,000)
+    for (const ck of [bravoCookie, alphaCookie, bravoCookie]) {
+      const br = createRes();
+      await auctionHandler(
+        createReq({ method: 'POST', url: '/api/auction', headers: { cookie: ck }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }),
+        br
+      );
+      assert.equal(br.statusCode, 200);
+    }
+
+    // PAUSE then FORCE_SOLD -> must trigger RTM_PENDING (not bypass RTM!) and record rtmOriginalBid
+    const pauseRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'PAUSE' } }),
+      pauseRes
+    );
+    assert.equal(pauseRes.statusCode, 200);
+
+    const forceSoldRtm = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' } }),
+      forceSoldRtm
+    );
+    assert.equal(forceSoldRtm.statusCode, 200);
+    assert.equal(forceSoldRtm.body.auction.liveState.phase, 'RTM_PENDING');
+    assert.equal(forceSoldRtm.body.auction.liveState.rtmOriginalBid, 3000);
+    assert.equal(forceSoldRtm.body.auction.liveState.rtmTeamId, alpha.id);
+
+    // Clicking FORCE_SOLD or NEXT_PLAYER during active RTM returns 400
+    for (const blockedCmd of ['FORCE_SOLD', 'NEXT_PLAYER', 'FORCE_UNSOLD']) {
+      const blockedRes = createRes();
+      await auctionHandler(
+        createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: blockedCmd } }),
+        blockedRes
+      );
+      assert.equal(blockedRes.statusCode, 400);
+    }
+
+    // Scenario A: Alpha calls RTM -> Bravo raises to 8,500 -> Alpha declines -> Bravo buys at 8,500 & Alpha KEEPS RTM card
+    const aCall = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: alphaCookie }, body: { action: 'rtm-decision', auctionId: aucId, portal: 'owner', decision: 'MATCH' } }),
+      aCall
+    );
+    assert.equal(aCall.statusCode, 200);
+    assert.equal(aCall.body.auction.liveState.phase, 'RTM_COUNTER');
+
+    const bRaise = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCookie }, body: { action: 'rtm-counter-bid', auctionId: aucId, portal: 'owner', counterAmount: 8500 } }),
+      bRaise
+    );
+    assert.equal(bRaise.statusCode, 200);
+    assert.equal(bRaise.body.auction.liveState.phase, 'RTM_FINAL');
+
+    const aDecline = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: alphaCookie }, body: { action: 'rtm-decision', auctionId: aucId, portal: 'owner', decision: 'DECLINE' } }),
+      aDecline
+    );
+    assert.equal(aDecline.statusCode, 200);
+    const p1Done = aDecline.body.auction.players.find((p) => p.name === 'RTM_RaiseDecline');
+    assert.equal(p1Done.status, 'SOLD');
+    assert.equal(p1Done.soldToTeamId, bravo.id);
+    assert.equal(p1Done.soldPrice, 8500);
+    assert.equal(p1Done.viaRtm, false);
+    const alphaAfterA = aDecline.body.auction.teams.find((t) => t.id === alpha.id);
+    assert.equal(alphaAfterA.rtmCardsRemaining, 1);
+    assert.equal(alphaAfterA.rtmUsed, 0);
+    assert.equal(aDecline.body.auction.currentPlayer.name, 'RTM_PricedOut');
+
+    // Scenario B: Bravo opens at 2,000 -> Alpha calls RTM -> Bravo raises to 15,500 (above Alpha's 14,000 max bid) -> Bravo wins immediately & Alpha keeps RTM card
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCookie }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }), createRes());
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'NEXT_PLAYER' } }), createRes());
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: alphaCookie }, body: { action: 'rtm-decision', auctionId: aucId, portal: 'owner', decision: 'MATCH' } }), createRes());
+
+    const bPriceOut = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCookie }, body: { action: 'rtm-counter-bid', auctionId: aucId, portal: 'owner', counterAmount: 15500 } }),
+      bPriceOut
+    );
+    assert.equal(bPriceOut.statusCode, 200);
+    const p2Done = bPriceOut.body.auction.players.find((p) => p.name === 'RTM_PricedOut');
+    assert.equal(p2Done.status, 'SOLD');
+    assert.equal(p2Done.soldToTeamId, bravo.id);
+    assert.equal(p2Done.soldPrice, 15500);
+    assert.equal(p2Done.viaRtm, false);
+    const alphaAfterB = bPriceOut.body.auction.teams.find((t) => t.id === alpha.id);
+    assert.equal(alphaAfterB.rtmCardsRemaining, 1);
+    assert.equal(bPriceOut.body.auction.currentPlayer.name, 'RTM_PassRefund');
+
+    // Scenario C + D: Bravo bids 2,000 -> Alpha calls RTM -> Bravo passes -> Alpha wins via RTM -> Revert refunds BOTH purse and RTM card
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCookie }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }), createRes());
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' } }), createRes());
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: alphaCookie }, body: { action: 'rtm-decision', auctionId: aucId, portal: 'owner', decision: 'MATCH' } }), createRes());
+
+    const bPass = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCookie }, body: { action: 'rtm-counter-bid', auctionId: aucId, portal: 'owner', pass: true } }),
+      bPass
+    );
+    assert.equal(bPass.statusCode, 200);
+    const p3Done = bPass.body.auction.players.find((p) => p.name === 'RTM_PassRefund');
+    assert.equal(p3Done.status, 'SOLD');
+    assert.equal(p3Done.soldToTeamId, alpha.id);
+    assert.equal(p3Done.soldPrice, 2000);
+    assert.equal(p3Done.viaRtm, true);
+    const alphaAfterC = bPass.body.auction.teams.find((t) => t.id === alpha.id);
+    assert.equal(alphaAfterC.purseRemaining, 18000);
+    assert.equal(alphaAfterC.rtmCardsRemaining, 0);
+    assert.equal(alphaAfterC.rtmUsed, 1);
+    assert.equal(bPass.body.auction.currentPlayer.name, 'RTM_BidderMaxed');
+
+    // Revert P3 back to POOL via edit-player -> Alpha recovers both purse (20,000) and RTM card (1)
+    const revertRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'edit-player', auctionId: aucId, playerId: p3Done.id, manualStatus: 'POOL' } }),
+      revertRes
+    );
+    assert.equal(revertRes.statusCode, 200);
+    const alphaAfterRevert = revertRes.body.auction.teams.find((t) => t.id === alpha.id);
+    assert.equal(alphaAfterRevert.purseRemaining, 20000);
+    assert.equal(alphaAfterRevert.rtmCardsRemaining, 1);
+    assert.equal(alphaAfterRevert.rtmUsed, 0);
+
+    // Scenario E: Charlie (8k purse, maxPermittedBid = 2k) opens at full 2k -> FORCE_SOLD -> Alpha exercises RTM -> immediately finalizes via RTM without sticking in RTM_COUNTER
+    const cBid = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: charlieCookie }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }),
+      cBid
+    );
+    assert.equal(cBid.statusCode, 200);
+    assert.equal(cBid.body.amount, 2000);
+
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' } }), createRes());
+    const alphaInstantRtm = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: alphaCookie }, body: { action: 'rtm-decision', auctionId: aucId, portal: 'owner', decision: 'MATCH' } }),
+      alphaInstantRtm
+    );
+    assert.equal(alphaInstantRtm.statusCode, 200);
+    const p4Done = alphaInstantRtm.body.auction.players.find((p) => p.name === 'RTM_BidderMaxed');
+    assert.equal(p4Done.status, 'SOLD');
+    assert.equal(p4Done.soldToTeamId, alpha.id);
+    assert.equal(p4Done.soldPrice, 2000);
+    assert.equal(p4Done.viaRtm, true);
+    assert.notEqual(alphaInstantRtm.body.auction.liveState.phase, 'RTM_COUNTER');
+    assert.equal(alphaInstantRtm.body.auction.teams.find((t) => t.id === alpha.id).rtmCardsRemaining, 0);
+  } finally {
+    mem.restore();
+  }
+});
+
+test('Mega Auction: Strict Tiered Bid Slabs (2k-10k +500, 10k-30k +1000, 30k-60k +2500) & Custom Bid Restricted to RTM Only', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    // 1. Default and legacy single-slab Standard Increment normalize to exact 3-tier Mega Auction Slabs
+    const defaultCfg = normalizeConfig({});
+    assert.deepEqual(defaultCfg.bidSlabs, [
+      { upTo: 10000, increment: 500, label: 'Base & Opening Tier' },
+      { upTo: 30000, increment: 1000, label: 'Mid & Competitive Tier' },
+      { upTo: 60000, increment: 2500, label: 'High-Cap & Marquee Tier' }
+    ]);
+
+    const upgradedLegacy = normalizeConfig({
+      bidSlabs: [{ upTo: 1000000, increment: 500, label: 'Standard Increment' }]
+    });
+    assert.deepEqual(upgradedLegacy.bidSlabs, defaultCfg.bidSlabs);
+
+    // 2. Step two high-purse teams through every slab tier cleanly
+    const cr = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'create-auction', title: 'Slab Tier & RTM Custom Audit', managementPassword: 'SlabPassword#9', useCplPreset: true }
+      }),
+      cr
+    );
+    assert.equal(cr.statusCode, 201);
+    const aucId = cr.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(cr);
+
+    const addHighPurseTeam = async (name, tag, pass) => {
+      const r = createRes();
+      await auctionHandler(
+        createReq({
+          method: 'POST',
+          url: '/api/auction',
+          headers: { cookie: mgmtCookie },
+          body: { action: 'upsert-team', auctionId: aucId, name, tag, ownerPassword: pass, purseTotal: 100000, purseRemaining: 100000 }
+        }),
+        r
+      );
+      assert.equal(r.statusCode, 200);
+      return r.body.auction.teams.find((t) => t.tag === tag);
+    };
+
+    const tA = await addHighPurseTeam('Apex Royals', 'APX', 'apx-pass');
+    const tB = await addHighPurseTeam('Blitz Titans', 'BLZ', 'blz-pass');
+
+    const claim = async (teamId, password) => {
+      const r = createRes();
+      await auctionHandler(createReq({ method: 'POST', url: '/api/auction', body: { action: 'unlock-owner', auctionId: aucId, portal: 'owner', teamId, password } }), r);
+      assert.equal(r.statusCode, 200);
+      return extractCookiesHeader(r);
+    };
+    const ckA = await claim(tA.id, 'apx-pass');
+    const ckB = await claim(tB.id, 'blz-pass');
+
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          players: [{ name: 'Marquee_Ace', uid: '900', previousTeamId: tA.id, previousPrice: 12000 }]
+        }
+      }),
+      createRes()
+    );
+
+    const startRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'START' } }),
+      startRes
+    );
+    assert.equal(startRes.statusCode, 200);
+    assert.equal(startRes.body.auction.liveState.nextBidTierLabel, 'Base & Opening Tier');
+
+    const placeStep = async (ck) => {
+      const r = createRes();
+      await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: ck }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }), r);
+      assert.equal(r.statusCode, 200);
+      return r.body.auction.liveState;
+    };
+
+    // Opening bid: 2,000 (+500 next)
+    let st = await placeStep(ckA);
+    assert.equal(st.currentBid, 2000);
+    assert.equal(st.nextBidIncrement, 500);
+    assert.equal(st.nextBidTierLabel, 'Base & Opening Tier');
+
+    // Step through 2,500 .. 10,000 (+500 each = 16 steps)
+    for (let step = 1; step <= 16; step++) {
+      st = await placeStep(step % 2 === 1 ? ckB : ckA);
+      assert.equal(st.currentBid, 2000 + step * 500);
+    }
+    assert.equal(st.currentBid, 10000);
+    // Crossing into 10,000 – 30,000 switches automatically to +1,000 Mid & Competitive Tier!
+    assert.equal(st.nextBidIncrement, 1000);
+    assert.equal(st.nextBidTierLabel, 'Mid & Competitive Tier');
+
+    // Step through 11,000 .. 30,000 (+1,000 each = 20 steps)
+    for (let step = 1; step <= 20; step++) {
+      st = await placeStep(step % 2 === 1 ? ckB : ckA);
+      assert.equal(st.currentBid, 10000 + step * 1000);
+    }
+    assert.equal(st.currentBid, 30000);
+    // Crossing into 30,000 – 60,000 switches automatically to +2,500 High-Cap & Marquee Tier!
+    assert.equal(st.nextBidIncrement, 2500);
+    assert.equal(st.nextBidTierLabel, 'High-Cap & Marquee Tier');
+
+    st = await placeStep(ckB); // B holds 32,500
+    assert.equal(st.currentBid, 32500);
+    st = await placeStep(ckA); // A holds 35,000
+    assert.equal(st.currentBid, 35000);
+    st = await placeStep(ckB); // B holds 37,500 (Blitz Titans is highest bidder)
+    assert.equal(st.currentBid, 37500);
+
+    // 3. Normal phase rejects custom bids with 400
+    const badNormalCustom = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: ckA }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner', customAmount: 40000 } }),
+      badNormalCustom
+    );
+    assert.equal(badNormalCustom.statusCode, 400);
+
+    // 4. RTM phase ALLOWS custom jump counter-raise (37,500 -> 41,250)
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' } }), createRes());
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: ckA }, body: { action: 'rtm-decision', auctionId: aucId, portal: 'owner', decision: 'MATCH' } }), createRes());
+
+    const rtmCustomCounter = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: ckB }, body: { action: 'rtm-counter-bid', auctionId: aucId, portal: 'owner', counterAmount: 41250 } }),
+      rtmCustomCounter
+    );
+    assert.equal(rtmCustomCounter.statusCode, 200);
+    assert.equal(rtmCustomCounter.body.auction.liveState.phase, 'RTM_FINAL');
+    assert.equal(rtmCustomCounter.body.auction.liveState.currentBid, 41250);
+  } finally {
+    mem.restore();
+  }
+});
+
+
 
 
 

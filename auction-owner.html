@@ -204,9 +204,11 @@
 
           <div class="auc-rtm-banner" id="auc-rtm-banner" style="display:none;">
             <div class="auc-rtm-head">
-              <span class="auc-rtm-pill">RIGHT TO MATCH (RTM) ACTIVE</span>
+              <span class="auc-rtm-pill" id="auc-rtm-pill">IPL RIGHT TO MATCH (RTM)</span>
               <strong id="auc-rtm-headline">Previous franchise decision pending</strong>
             </div>
+            <div class="auc-rtm-stepper" id="auc-rtm-stepper"></div>
+            <div class="auc-rtm-meta" id="auc-rtm-meta"></div>
             <p class="auc-rtm-desc" id="auc-rtm-desc"></p>
             <div class="auc-rtm-controls" id="auc-rtm-controls"></div>
           </div>
@@ -243,15 +245,7 @@
 
               <div class="auc-owner-action-row">
                 <button type="button" class="auc-btn-bid-primary" id="btn-place-bid"><span id="btn-place-bid-label">PLACE BID</span><kbd class="auc-kbd-hint" aria-hidden="true">B</kbd></button>
-                <div class="auc-quick-bid-chips" role="group" aria-label="Quick Jump Bid">
-                  <button type="button" class="auc-quick-chip" data-quick-bid-add="1000">+1K</button>
-                  <button type="button" class="auc-quick-chip" data-quick-bid-add="2000">+2K</button>
-                  <button type="button" class="auc-quick-chip" data-quick-bid-add="5000">+5K</button>
-                </div>
-                <div class="auc-custom-bid-box">
-                  <input type="number" class="auc-input auc-custom-bid-input" id="input-custom-bid" placeholder="Custom PTS" inputmode="numeric" aria-label="Custom Bid Amount">
-                  <button type="button" class="auc-btn-gold" id="btn-place-custom-bid">CUSTOM BID</button>
-                </div>
+                <div class="auc-slab-strip" id="auc-deck-slab-strip" aria-label="Bid Increment Slabs"></div>
                 <div class="auc-bid-guard-reason" id="auc-bid-guard-msg"></div>
               </div>
             </div>

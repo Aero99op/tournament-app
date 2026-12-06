@@ -33,6 +33,7 @@
   let mutationEpoch = 0;
   let syncChannel = null;
   let serverClockOffsetMs = 0;
+  let lastRtmControlsSig = '';
 
   function syncServerClock(serverNow, reqStartMs) {
     const srv = Number(serverNow);
@@ -1343,9 +1344,20 @@
     }
     prevBidSig = bidSig;
 
-    // 4. Detect RTM Prompt Entry
-    if (phase !== prevPhase && (phase === 'RTM_PENDING' || phase === 'RTM_COUNTER')) {
+    // 4. Detect RTM Prompt Entry (Call / Counter / Final Confirm)
+    if (phase !== prevPhase && (phase === 'RTM_PENDING' || phase === 'RTM_COUNTER' || phase === 'RTM_FINAL')) {
       playAuctionSound('rtm');
+      const role = currentAuction.viewerRole;
+      const cid = currentAuction.claimedTeamId;
+      const myRtmTurn =
+        (PORTAL_MODE === 'management' && role === 'management') ||
+        (PORTAL_MODE === 'owner' && role === 'owner' && (
+          (phase === 'RTM_COUNTER' && cid === live.highestTeamId) ||
+          ((phase === 'RTM_PENDING' || phase === 'RTM_FINAL') && cid === live.rtmTeamId)
+        ));
+      if (myRtmTurn) {
+        document.getElementById('auc-rtm-banner')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     }
     prevPhase = phase;
 
@@ -1539,7 +1551,7 @@
       setElText('auc-cur-next-bid', fmtPts(live.nextBidAmount));
       setElText('auc-cur-slab-note', live.isOpeningBid
         ? 'Opening at Base Price'
-        : `+${Number(live.nextBidIncrement || 0).toLocaleString()} PTS Slab Increment`);
+        : `+${Number(live.nextBidIncrement || 0).toLocaleString()} PTS • ${live.nextBidTierLabel || 'Slab Increment'}`);
     }
 
     // Event Ticker
@@ -1578,8 +1590,17 @@
     setElText('auc-rules-preset-badge', cfg.presetName || 'Custom');
     const rulesBox = document.getElementById('auc-rules-summary');
     if (rulesBox) {
-      const slabsStr = (cfg.bidSlabs || [])
-        .map((s) => `&lt;${Number(s.upTo).toLocaleString()}: +${Number(s.increment).toLocaleString()}`)
+      const fmtSlabNum = (n) => {
+        const v = Number(n) || 0;
+        if (v >= 1000 && v % 100 === 0) return `${v / 1000}k`;
+        return v.toLocaleString();
+      };
+      const sortedSlabs = Array.isArray(cfg.bidSlabs) ? [...cfg.bidSlabs].sort((a, b) => a.upTo - b.upTo) : [];
+      const slabsStr = sortedSlabs
+        .map((s, idx) => {
+          const fromVal = idx === 0 ? (Number(cfg.stdBasePrice) || 2000) : Number(sortedSlabs[idx - 1].upTo);
+          return `${fmtSlabNum(fromVal)}–${fmtSlabNum(s.upTo)}: +${fmtSlabNum(s.increment)}`;
+        })
         .join(' | ');
       rulesBox.innerHTML = `
         <div class="auc-rule-row"><span>Total Purse Cap</span><strong>${fmtPts(cfg.purseCap)}</strong></div>
@@ -1587,6 +1608,8 @@
         <div class="auc-rule-row"><span>Base Price (Main &amp; Unsold)</span><strong>${fmtPts(cfg.stdBasePrice)}</strong></div>
         <div class="auc-rule-row"><span>Mandatory Reserve / Slot</span><strong>${fmtPts(cfg.reservePerSlot)}</strong></div>
         <div class="auc-rule-row"><span>Max Retentions / RTM</span><strong>${Number(cfg.maxRetentions)} Retain / ${Number(cfg.maxRtmCards)} RTM</strong></div>
+        <div class="auc-rule-row"><span>IPL RTM Rule</span><strong>Match → 1 Final Raise → Match/Pass</strong></div>
+        <div class="auc-rule-row"><span>Custom Bid</span><strong>RTM Counter-Raise Only</strong></div>
         <div class="auc-rule-row"><span>Bid Slabs</span><strong>${slabsStr}</strong></div>
       `;
     }
@@ -1596,57 +1619,152 @@
 
   function renderRtmBanner(live) {
     const banner = document.getElementById('auc-rtm-banner');
+    const pill = document.getElementById('auc-rtm-pill');
     const headline = document.getElementById('auc-rtm-headline');
+    const stepper = document.getElementById('auc-rtm-stepper');
+    const meta = document.getElementById('auc-rtm-meta');
     const desc = document.getElementById('auc-rtm-desc');
     const controls = document.getElementById('auc-rtm-controls');
     if (!banner || !controls) return;
 
-    if (live.phase !== 'RTM_PENDING' && live.phase !== 'RTM_COUNTER' && live.phase !== 'RTM_FINAL') {
+    const isRtmPhase = live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL';
+    document.body.classList.toggle('is-rtm-active', isRtmPhase);
+
+    if (!isRtmPhase) {
       banner.style.display = 'none';
+      banner.classList.remove('is-my-turn');
+      lastRtmControlsSig = '';
       return;
     }
 
     banner.style.display = 'block';
     const role = currentAuction.viewerRole;
     const claimedTeamId = currentAuction.claimedTeamId;
+    const teams = currentAuction.teams || [];
+    const rtmTeam = teams.find((t) => t.id === live.rtmTeamId) || null;
+    const bidderTeam = teams.find((t) => t.id === live.highestTeamId) || null;
+    const origBid = Number(live.rtmOriginalBid || live.currentBid || 0);
+    const curBid = Number(live.currentBid || 0);
+
     const isMgmt = PORTAL_MODE === 'management' && role === 'management';
     const isRtmOwner = PORTAL_MODE === 'owner' && role === 'owner' && claimedTeamId === live.rtmTeamId;
     const isBidderOwner = PORTAL_MODE === 'owner' && role === 'owner' && claimedTeamId === live.highestTeamId;
+    const isMyTurn =
+      isMgmt ||
+      (isRtmOwner && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_FINAL')) ||
+      (isBidderOwner && live.phase === 'RTM_COUNTER');
+
+    banner.classList.toggle('is-my-turn', Boolean(isMyTurn));
+    if (pill) {
+      pill.textContent = isMyTurn ? 'ACTION REQUIRED • IPL RTM' : 'IPL RIGHT TO MATCH (RTM)';
+    }
+
+    const stepIdx = live.phase === 'RTM_PENDING' ? 1 : live.phase === 'RTM_COUNTER' ? 2 : 3;
+    if (stepper) {
+      const steps = ['1. RTM Call', '2. 1 Final Raise', '3. Final Match'];
+      stepper.innerHTML = steps
+        .map((label, idx) => {
+          const n = idx + 1;
+          const cls = n < stepIdx ? 'auc-rtm-step done' : n === stepIdx ? 'auc-rtm-step active' : 'auc-rtm-step';
+          return `<div class="${cls}">${label}</div>`;
+        })
+        .join('');
+    }
+
+    if (meta) {
+      const delta = curBid - origBid;
+      const bidDeltaStr = delta > 0 ? ` (+${delta.toLocaleString()})` : '';
+      const rtmCards = Number(rtmTeam?.rtmCardsRemaining ?? 0);
+      meta.innerHTML = `
+        <div class="auc-rtm-meta-chip">
+          <span>Original Winning Bid</span>
+          <strong>${fmtPts(origBid)}</strong>
+        </div>
+        <div class="auc-rtm-meta-chip">
+          <span>Current / Final Bid</span>
+          <strong>${fmtPts(curBid)}${escapeHtml(bidDeltaStr)}</strong>
+        </div>
+        <div class="auc-rtm-meta-chip">
+          <span>RTM Franchise (${rtmCards} Card${rtmCards === 1 ? '' : 's'})</span>
+          <strong>${escapeHtml(live.rtmTeamName || 'Previous Team')} • Max ${fmtPts(rtmTeam?.maxPermittedBid ?? 0)}</strong>
+        </div>
+        <div class="auc-rtm-meta-chip">
+          <span>Highest Bidder</span>
+          <strong>${escapeHtml(live.highestTeamName || 'Bidder')} • Max ${fmtPts(bidderTeam?.maxPermittedBid ?? 0)}</strong>
+        </div>
+      `;
+    }
+
+    const controlsSig = [
+      live.phase,
+      live.currentPlayerId || '',
+      curBid,
+      live.rtmTeamId || '',
+      live.highestTeamId || '',
+      role,
+      claimedTeamId || '',
+      bidderTeam?.maxPermittedBid ?? '',
+      rtmTeam?.maxPermittedBid ?? ''
+    ].join('|');
 
     if (live.phase === 'RTM_PENDING') {
-      if (headline) headline.textContent = `${live.rtmTeamName} RTM Decision (${fmtPts(live.currentBid)})`;
-      if (desc) desc.textContent = `${live.rtmTeamName} may exercise their RTM Card to match ${live.highestTeamName}'s winning bid of ${fmtPts(live.currentBid)}.`;
-      if (isMgmt || isRtmOwner) {
-        controls.innerHTML = `
-          <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="MATCH">Exercise RTM Card (${fmtPts(live.currentBid)})</button>
-          <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">Decline RTM</button>
-        `;
-      } else {
-        controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} Owner / Management decision...</span>`;
+      if (headline) headline.textContent = `${live.rtmTeamName} RTM Decision (${fmtPts(curBid)})`;
+      if (desc) {
+        desc.textContent = `Official IPL 2025 RTM Rule: ${live.rtmTeamName} can exercise an RTM Card to match ${live.highestTeamName}'s bid of ${fmtPts(curBid)}. If exercised, ${live.highestTeamName} gets ONE chance to raise once.`;
+      }
+      if (controlsSig !== lastRtmControlsSig) {
+        lastRtmControlsSig = controlsSig;
+        if (isMgmt || isRtmOwner) {
+          controls.innerHTML = `
+            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="MATCH">Exercise RTM Card (${fmtPts(curBid)})</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">Decline RTM (Keep Card)</button>
+          `;
+        } else {
+          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} Owner / Management decision...</span>`;
+        }
       }
     } else if (live.phase === 'RTM_COUNTER') {
-      if (headline) headline.textContent = `${live.highestTeamName} Final Counter-Bid Chance`;
-      if (desc) desc.textContent = `${live.rtmTeamName} exercised RTM! Under IPL RTM rules, ${live.highestTeamName} gets ONE chance to raise above ${fmtPts(live.currentBid)} or pass.`;
-      if (isMgmt || isBidderOwner) {
-        const minRaise = Number(live.currentBid) + Math.max(100, Number(live.nextBidIncrement) || 500);
-        controls.innerHTML = `
-          <input type="number" class="auc-input" id="input-rtm-counter-amt" style="max-width:170px;" value="${minRaise}" min="${Number(live.currentBid) + 1}">
-          <button type="button" class="auc-btn-primary" data-auc-action="rtm-counter-submit">Submit Final Raise</button>
-          <button type="button" class="auc-btn-outline" data-auc-action="rtm-counter-pass">Pass (Let RTM Match)</button>
-        `;
-      } else {
-        controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.highestTeamName)} final raise decision...</span>`;
+      if (headline) headline.textContent = `${live.highestTeamName} ONE Final Counter-Raise`;
+      if (desc) {
+        desc.textContent = `${live.rtmTeamName} exercised RTM! ${live.highestTeamName} gets ONE final chance to name any higher price (above ${fmtPts(curBid)}) or Pass so ${live.rtmTeamName} wins at ${fmtPts(curBid)}.`;
+      }
+      if (controlsSig !== lastRtmControlsSig && document.activeElement?.id !== 'input-rtm-counter-amt') {
+        lastRtmControlsSig = controlsSig;
+        if (isMgmt || isBidderOwner) {
+          const maxPermitted = Math.max(curBid, Number(bidderTeam?.maxPermittedBid || 0));
+          const defaultRaise = Math.min(maxPermitted, curBid + Math.max(100, Number(live.nextBidIncrement) || 500));
+          const chips = [500, 1000, 2500, 5000]
+            .map((step) => {
+              const nextAmt = curBid + step;
+              const disabled = nextAmt > maxPermitted ? ' disabled' : '';
+              return `<button type="button" class="auc-rtm-quick-chip" data-auc-action="rtm-counter-quick" data-raise="${step}"${disabled}>+${step.toLocaleString()}</button>`;
+            })
+            .join('');
+          controls.innerHTML = `
+            <div class="auc-rtm-quick-chips">${chips}</div>
+            <input type="number" class="auc-input" id="input-rtm-counter-amt" style="max-width:170px;" value="${defaultRaise}" min="${curBid + 1}" max="${maxPermitted}" step="100">
+            <button type="button" class="auc-btn-primary" data-auc-action="rtm-counter-submit">Submit Final Raise</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-counter-pass">Pass (Let RTM Match at ${fmtPts(curBid)})</button>
+          `;
+        } else {
+          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.highestTeamName)} ONE final raise or Pass...</span>`;
+        }
       }
     } else if (live.phase === 'RTM_FINAL') {
-      if (headline) headline.textContent = `${live.rtmTeamName} Final RTM Confirmation`;
-      if (desc) desc.textContent = `${live.highestTeamName} raised to ${fmtPts(live.currentBid)}. ${live.rtmTeamName} can accept via RTM or decline.`;
-      if (isMgmt || isRtmOwner) {
-        controls.innerHTML = `
-          <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="ACCEPT">Accept &amp; Buy via RTM (${fmtPts(live.currentBid)})</button>
-          <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">Decline (Sell to ${escapeHtml(live.highestTeamName)})</button>
-        `;
-      } else {
-        controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} final confirmation...</span>`;
+      if (headline) headline.textContent = `${live.rtmTeamName} Final RTM Decision (${fmtPts(curBid)})`;
+      if (desc) {
+        desc.textContent = `${live.highestTeamName} raised the final price to ${fmtPts(curBid)}. ${live.rtmTeamName} must accept to sign via RTM (uses 1 Card) or decline (keeps RTM Card, ${live.highestTeamName} wins at ${fmtPts(curBid)}).`;
+      }
+      if (controlsSig !== lastRtmControlsSig) {
+        lastRtmControlsSig = controlsSig;
+        if (isMgmt || isRtmOwner) {
+          controls.innerHTML = `
+            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="ACCEPT">Accept &amp; Buy via RTM (${fmtPts(curBid)})</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">Decline (Sell to ${escapeHtml(live.highestTeamName)} • Keep RTM Card)</button>
+          `;
+        } else {
+          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} final Accept/Decline...</span>`;
+        }
       }
     }
   }
@@ -1668,6 +1786,9 @@
     const nextBid = Number(live?.nextBidAmount) || 0;
     if (!activeTeam) {
       if (!live || live.phase !== 'BIDDING' || !currentAuction?.currentPlayer) {
+        if (live && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL')) {
+          return 'IPL RTM in progress — waiting for franchise decision...';
+        }
         return live?.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
       }
       return 'Select or claim a franchise to bid.';
@@ -1677,6 +1798,14 @@
     }
     if (Number(activeTeam.purseRemaining) <= 0) {
       return 'Bidding Locked — Purse is empty (0 PTS left).';
+    }
+    if (live && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL')) {
+      const myRtmTurn =
+        (activeTeam.id === live.rtmTeamId && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_FINAL')) ||
+        (activeTeam.id === live.highestTeamId && live.phase === 'RTM_COUNTER');
+      return myRtmTurn
+        ? 'YOUR TURN — Respond to the IPL RTM prompt above!'
+        : 'IPL RTM in progress — waiting for franchise decision...';
     }
     if (!live || live.phase !== 'BIDDING' || !currentAuction?.currentPlayer) {
       return live?.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
@@ -1768,8 +1897,7 @@
     setElText('auc-deck-rtm', `${activeTeam.rtmCardsRemaining} LEFT`);
 
     const bidBtn = document.getElementById('btn-place-bid');
-    const customIn = document.getElementById('input-custom-bid');
-    const customBtn = document.getElementById('btn-place-custom-bid');
+    const slabStrip = document.getElementById('auc-deck-slab-strip');
     const guardEl = document.getElementById('auc-bid-guard-msg');
     const nextBid = Number(live.nextBidAmount) || 0;
 
@@ -1798,25 +1926,32 @@
         bidBtn.textContent = labelText;
       }
     }
-    if (customIn) {
-      customIn.min = String(nextBid);
-      customIn.max = String(activeTeam.maxPermittedBid);
-      customIn.placeholder = `Min ${Number(nextBid).toLocaleString()} PTS`;
-      customIn.disabled = blocked;
-    }
-    if (customBtn) {
-      customBtn.disabled = blocked;
-      customBtn.classList.toggle('auc-btn-loading', isBidSubmitting && activeBidSubmitMode === 'custom');
-    }
 
-    const anchorBid = live.highestTeamId ? Number(live.currentBid || 0) : Number(live.basePrice || 0);
-    const maxBid = Number(activeTeam.maxPermittedBid || 0);
-    deck.querySelectorAll('.auc-quick-chip[data-quick-bid-add]').forEach((chip) => {
-      const delta = Number(chip.getAttribute('data-quick-bid-add')) || 0;
-      const candidate = Math.min(maxBid, Math.max(nextBid, anchorBid + delta));
-      chip.disabled = blocked || candidate < nextBid;
-      chip.title = guardReason ? guardReason : `Prefill ${fmtPts(candidate)}`;
-    });
+    if (slabStrip) {
+      const fmtSlabNum = (n) => {
+        const v = Number(n) || 0;
+        if (v >= 1000 && v % 100 === 0) return `${v / 1000}k`;
+        return v.toLocaleString();
+      };
+      const sortedSlabs = Array.isArray(cfg.bidSlabs) ? [...cfg.bidSlabs].sort((a, b) => a.upTo - b.upTo) : [];
+      const curBid = Math.max(0, Number(live.currentBid) || 0);
+      let activeIdx = Math.max(0, sortedSlabs.length - 1);
+      for (let i = 0; i < sortedSlabs.length; i++) {
+        if (curBid < Number(sortedSlabs[i].upTo)) {
+          activeIdx = i;
+          break;
+        }
+      }
+      const pillsHtml = sortedSlabs
+        .map((s, idx) => {
+          const fromVal = idx === 0 ? (Number(cfg.stdBasePrice) || 2000) : Number(sortedSlabs[idx - 1].upTo);
+          const activeCls = idx === activeIdx ? ' active' : '';
+          const title = s.label ? ` title="${escapeHtml(s.label)}"` : '';
+          return `<span class="auc-slab-pill${activeCls}"${title}>${fmtSlabNum(fromVal)}–${fmtSlabNum(s.upTo)}: <strong>+${fmtSlabNum(s.increment)}</strong></span>`;
+        })
+        .join('');
+      slabStrip.innerHTML = `${pillsHtml}<span class="auc-slab-rtm-note">Custom: RTM Only</span>`;
+    }
 
     if (guardEl) {
       guardEl.textContent = guardReason;
@@ -2196,8 +2331,8 @@
       if (soundEnabled) ensureAudioCtx();
     }, { once: true });
 
-    // Place Standard or Custom Bid (with in-flight double-bid lock)
-    async function submitTeamBid(useCustom = false) {
+    // Place Standard Bid Following Configured Bid Slabs (with in-flight double-bid lock)
+    async function submitTeamBid() {
       if (!currentAuction || isBidSubmitting) return;
       const role = currentAuction.viewerRole;
       const teamId =
@@ -2209,24 +2344,13 @@
         auctionId: currentAuction.id,
         teamId
       };
-      if (useCustom) {
-        const raw = document.getElementById('input-custom-bid')?.value;
-        if (raw === undefined || String(raw).trim() === '') {
-          showToast('Enter a custom bid amount first.', 'error');
-          return;
-        }
-        payload.customAmount = Number(raw);
-      }
 
       isBidSubmitting = true;
-      activeBidSubmitMode = useCustom ? 'custom' : 'standard';
+      activeBidSubmitMode = 'standard';
       renderOwnerDeck(currentAuction.liveState || {}, currentAuction.teams || []);
 
       try {
         await apiPostAuction(payload);
-        if (useCustom) {
-          setElVal('input-custom-bid', '');
-        }
         isBidSubmitting = false;
         activeBidSubmitMode = '';
         renderAll();
@@ -2236,7 +2360,6 @@
         isBidSubmitting = false;
         activeBidSubmitMode = '';
         document.getElementById('btn-place-bid')?.classList.remove('auc-btn-loading');
-        document.getElementById('btn-place-custom-bid')?.classList.remove('auc-btn-loading');
         if (currentAuction) {
           renderOwnerDeck(currentAuction.liveState || {}, currentAuction.teams || []);
         }
@@ -2543,44 +2666,7 @@
       }
     });
 
-    document.getElementById('btn-place-bid')?.addEventListener('click', () => submitTeamBid(false));
-    document.getElementById('btn-place-custom-bid')?.addEventListener('click', () => submitTeamBid(true));
-    document.getElementById('input-custom-bid')?.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        submitTeamBid(true);
-      }
-    });
-
-    // Quick Jump-Bid Chips (+1K, +2K, +5K)
-    document.getElementById('auc-owner-deck')?.addEventListener('click', (e) => {
-      const chip = e.target.closest('.auc-quick-chip[data-quick-bid-add]');
-      if (!chip || chip.disabled || !currentAuction || isBidSubmitting) return;
-      const live = currentAuction.liveState || {};
-      const cfg = currentAuction.config || {};
-      const teams = currentAuction.teams || [];
-      const activeTeam = getActiveDeckTeam(teams);
-      const guardReason = getBidGuardReason(live, activeTeam, cfg);
-      if (guardReason) {
-        showToast(guardReason, 'error');
-        return;
-      }
-
-      const delta = Number(chip.getAttribute('data-quick-bid-add')) || 0;
-      const nextBid = Number(live.nextBidAmount) || 0;
-      const anchorBid = live.highestTeamId ? Number(live.currentBid || 0) : Number(live.basePrice || 0);
-      const maxPermitted = Number(activeTeam?.maxPermittedBid || 0);
-      const targetBid = Math.min(maxPermitted, Math.max(nextBid, anchorBid + delta));
-
-      const customIn = document.getElementById('input-custom-bid');
-      const customBtn = document.getElementById('btn-place-custom-bid');
-      if (customIn) {
-        customIn.value = String(targetBid);
-      }
-      if (customBtn && !customBtn.disabled) {
-        customBtn.focus({ preventScroll: true });
-      }
-    });
+    document.getElementById('btn-place-bid')?.addEventListener('click', () => submitTeamBid());
 
     document.getElementById('auc-mgmt-team-select')?.addEventListener('change', () => {
       if (currentAuction) renderOwnerDeck(currentAuction.liveState || {}, currentAuction.teams || []);
@@ -2589,8 +2675,26 @@
     // RTM Delegated Controls
     document.getElementById('auc-rtm-controls')?.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-auc-action]');
-      if (!btn || !currentAuction) return;
+      if (!btn || btn.disabled || !currentAuction) return;
       const act = btn.getAttribute('data-auc-action');
+
+      if (act === 'rtm-counter-quick') {
+        const live = currentAuction.liveState || {};
+        const teams = currentAuction.teams || [];
+        const bidderTeam = teams.find((t) => t.id === live.highestTeamId) || null;
+        const curBid = Number(live.currentBid || 0);
+        const maxPermitted = Math.max(curBid, Number(bidderTeam?.maxPermittedBid || 0));
+        const raise = Number(btn.getAttribute('data-raise')) || 500;
+        const targetAmt = Math.min(maxPermitted, curBid + raise);
+        const inp = document.getElementById('input-rtm-counter-amt');
+        if (inp) {
+          inp.value = String(targetAmt);
+          inp.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      btn.disabled = true;
       try {
         if (act === 'rtm-decision') {
           await apiPostAuction({
@@ -2615,6 +2719,8 @@
         renderAll();
       } catch (err) {
         showToast(err.message, 'error');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
       }
     });
 
