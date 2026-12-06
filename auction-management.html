@@ -157,6 +157,7 @@
                     </div>
                     <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
                     <p id="auc-idle-sub">Use Live Hammer below to present the next player.</p>
+                    <div class="auc-completed-rosters" id="auc-completed-rosters" style="display:none;"></div>
                   </div>
 
                   <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
@@ -346,6 +347,24 @@
         </div>
 
         <div class="auc-mgmt-tab-panel active" id="tab-mgmt-hammer">
+          <div class="auc-manual-control-bar">
+            <div class="auc-manual-mode-row">
+              <label class="auc-check-label auc-manual-mode-label">
+                <input type="checkbox" id="mgmt-manual-mode-toggle">
+                Manual Presentation Mode (Hold between lots &amp; present players manually)
+              </label>
+              <span class="auc-pill-muted" id="mgmt-manual-mode-pill">Auto Progression</span>
+            </div>
+            <div class="auc-manual-present-row">
+              <button type="button" class="auc-btn-gold" data-auc-cmd="START_MANUAL" id="btn-mgmt-start-manual">Start Auction Manually</button>
+              <select class="auc-input auc-manual-player-select" id="mgmt-present-player-select" aria-label="Select player to present to bidding table">
+                <option value="">Select a player from pool...</option>
+              </select>
+              <button type="button" class="auc-btn-emerald" id="btn-mgmt-present-selected">Present Selected Player</button>
+              <button type="button" class="auc-btn-outline" data-auc-cmd="COMPLETE" id="btn-mgmt-complete-auction">End Auction &amp; Show Teams</button>
+            </div>
+          </div>
+
           <div class="auc-hammer-grid">
             <button type="button" class="auc-btn-primary" data-auc-cmd="START">Start / Present Next Player</button>
             <button type="button" class="auc-btn-outline" data-auc-cmd="PAUSE">Pause Timer</button>
@@ -411,6 +430,31 @@
                 <button type="button" class="auc-btn-ghost" id="btn-mgmt-team-logo-clear" style="display:none;">Clear Logo</button>
               </div>
             </div>
+
+            <div class="auc-preadd-section" id="mgmt-team-preadded-section">
+              <div class="auc-preadd-head">
+                <strong>Pre-Added Players (Manual &mdash; Not from Auction Pool)</strong>
+                <span>Add players directly to this franchise without placing them in the auction pool. Occupies squad slots &amp; optionally deducts purse.</span>
+              </div>
+              <div class="auc-preadd-grid">
+                <input type="text" class="auc-input" id="mgmt-pre-pl-name" maxlength="50" placeholder="Player Name *">
+                <select class="auc-input" id="mgmt-pre-pl-role" aria-label="Pre-added player role">
+                  <option value="IGL">IGL</option>
+                  <option value="Rusher">Rusher</option>
+                  <option value="Sniper">Sniper</option>
+                  <option value="Supporter">Supporter</option>
+                  <option value="Flex" selected>Flex</option>
+                </select>
+                <input type="text" class="auc-input" id="mgmt-pre-pl-skill" maxlength="40" placeholder="Skill (Optional)">
+                <input type="text" class="auc-input" id="mgmt-pre-pl-uid" maxlength="32" placeholder="UID (Optional)">
+                <input type="number" class="auc-input" id="mgmt-pre-pl-price" min="0" placeholder="Purse Cost (0)">
+                <button type="button" class="auc-btn-outline" id="btn-mgmt-pre-add-player">+ Pre-Add Player</button>
+              </div>
+              <div class="auc-preadd-list" id="mgmt-team-preadded-list">
+                <div class="auc-muted-empty" style="padding:6px 4px; font-size:11.5px;">No manual pre-added players on this franchise yet.</div>
+              </div>
+            </div>
+
             <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <span class="auc-form-hint-inline">Leave "Allowed Players to Buy" blank to allow full squad (0/4). Set e.g. <strong>3</strong> for a 4-slot squad if 1 player is already pre-retained (shows 1/4 at auction).</span>
               <div class="auc-form-end-actions">

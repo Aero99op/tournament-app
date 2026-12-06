@@ -17,6 +17,7 @@ export const CPL_PRESET_CONFIG = {
   lotDurationSec: 60,
   bidIncrementResetSec: 60,
   timerResetMode: 'full_lot',
+  manualPresentation: false,
   bidSlabs: [
     { upTo: 10000, increment: 500, label: 'Base & Opening Tier' },
     { upTo: 30000, increment: 1000, label: 'Mid & Competitive Tier' },
@@ -31,6 +32,18 @@ export const DEFAULT_BRANDING = {
   themeBgHex: '#06080d',
   useLogoBackdrop: true
 };
+
+export function normalizeBranding(raw = {}) {
+  const safeHex = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : fb);
+  const logoChk = sanitizeLogoImage(raw?.cplLogoUrl, 'CPL Official Logo');
+  return {
+    cplLogoUrl: logoChk.ok ? logoChk.value : '',
+    themePrimary: safeHex(raw?.themePrimary, DEFAULT_BRANDING.themePrimary),
+    themeSecondary: safeHex(raw?.themeSecondary, DEFAULT_BRANDING.themeSecondary),
+    themeBgHex: safeHex(raw?.themeBgHex, DEFAULT_BRANDING.themeBgHex),
+    useLogoBackdrop: raw?.useLogoBackdrop !== false
+  };
+}
 
 export function sanitizeLogoImage(raw, label = 'Logo') {
   if (raw === undefined || raw === null || raw === '') {
@@ -50,18 +63,6 @@ export function sanitizeLogoImage(raw, label = 'Logo') {
     };
   }
   return { ok: true, value: trimmed };
-}
-
-export function normalizeBranding(raw = {}) {
-  const safeHex = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : fb);
-  const logoChk = sanitizeLogoImage(raw?.cplLogoUrl, 'CPL Official Logo');
-  return {
-    cplLogoUrl: logoChk.ok ? logoChk.value : '',
-    themePrimary: safeHex(raw?.themePrimary, DEFAULT_BRANDING.themePrimary),
-    themeSecondary: safeHex(raw?.themeSecondary, DEFAULT_BRANDING.themeSecondary),
-    themeBgHex: safeHex(raw?.themeBgHex, DEFAULT_BRANDING.themeBgHex),
-    useLogoBackdrop: raw?.useLogoBackdrop !== false
-  };
 }
 
 export function hashAuctionSecret(plainText) {
@@ -150,6 +151,7 @@ export function normalizeConfig(raw = {}) {
     lotDurationSec,
     bidIncrementResetSec: lotDurationSec,
     timerResetMode: 'full_lot',
+    manualPresentation: Boolean(raw.manualPresentation),
     bidSlabs,
     branding: normalizeBranding(raw.branding || {})
   };
@@ -177,12 +179,43 @@ export function createDefaultLiveState() {
   };
 }
 
+export function normalizeTeamPreAddedPlayers(rawList = [], teamId = '', teamName = '') {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .slice(0, 30)
+    .map((p, idx) => {
+      const name = sanitizeText(p?.name || '', 50);
+      if (!name) return null;
+      const price = Math.max(0, Math.floor(Number(p?.price ?? p?.soldPrice) || 0));
+      return {
+        id: sanitizeText(p?.id || '', 64) || `pre_${idx + 1}`,
+        name,
+        uid: sanitizeText(p?.uid || '', 32),
+        role: sanitizeText(p?.role || 'Flex', 32) || 'Flex',
+        activeSkill: sanitizeText(p?.activeSkill || '', 40),
+        loadout: sanitizeText(p?.loadout || '', 40),
+        price,
+        soldPrice: price,
+        soldToTeamId: teamId || null,
+        soldToTeamName: teamName || '',
+        status: 'PRE_ADDED',
+        isPreAdded: true,
+        viaRtm: false,
+        photoUrl: ''
+      };
+    })
+    .filter(Boolean);
+}
+
 export function computeTeamMetrics(team, players = [], config = CPL_PRESET_CONFIG, roundType = 'MAIN') {
-  const roster = players.filter(
+  const preAddedPlayers = normalizeTeamPreAddedPlayers(team?.preAddedPlayers, team?.id, team?.name);
+  const poolRoster = players.filter(
     (p) => (p.status === 'SOLD' || p.status === 'RETAINED') && p.soldToTeamId === team.id
   );
-  const retainedCount = roster.filter((p) => p.status === 'RETAINED').length;
-  const soldCount = roster.filter((p) => p.status === 'SOLD').length;
+  const preAddedCount = preAddedPlayers.length;
+  const retainedCount = poolRoster.filter((p) => p.status === 'RETAINED').length;
+  const soldCount = poolRoster.filter((p) => p.status === 'SOLD').length;
+  const roster = [...preAddedPlayers, ...poolRoster];
   const squadSize = Math.max(1, Number(config.squadSize) || 4);
   const rawAllowed =
     team.allowedBuys !== null && team.allowedBuys !== undefined && team.allowedBuys !== ''
@@ -192,7 +225,8 @@ export function computeTeamMetrics(team, players = [], config = CPL_PRESET_CONFI
     rawAllowed !== null && Number.isFinite(rawAllowed)
       ? Math.max(0, Math.min(squadSize, rawAllowed))
       : null;
-  const preFilledSlots = allowedBuys !== null ? Math.max(0, squadSize - allowedBuys - retainedCount) : 0;
+  const preFilledSlots =
+    allowedBuys !== null ? Math.max(0, squadSize - allowedBuys - retainedCount - preAddedCount) : 0;
   const filledSlots = Math.min(squadSize, roster.length + preFilledSlots);
   const openSlots = Math.max(0, squadSize - filledSlots);
   const reserveSlots = Math.max(0, openSlots - 1);
@@ -207,6 +241,8 @@ export function computeTeamMetrics(team, players = [], config = CPL_PRESET_CONFI
 
   return {
     roster,
+    preAddedPlayers,
+    preAddedCount,
     retainedCount,
     soldCount,
     allowedBuys,
@@ -368,6 +404,66 @@ export function presentNextPlayer(auction, nowMs = Date.now()) {
   return auction;
 }
 
+export function advanceAfterLot(auction, nowMs = Date.now()) {
+  const config = normalizeConfig(auction.config);
+  if (!config.manualPresentation) {
+    return presentNextPlayer(auction, nowMs);
+  }
+
+  const players = Array.isArray(auction.players) ? auction.players : [];
+  const teams = Array.isArray(auction.teams) ? auction.teams : [];
+  const live = auction.live_state || createDefaultLiveState();
+
+  live.currentPlayerId = null;
+  live.basePrice = 0;
+  live.currentBid = 0;
+  live.highestTeamId = null;
+  live.highestTeamName = '';
+  live.bidHistory = [];
+  live.rtmTeamId = null;
+  live.rtmTeamName = '';
+  live.rtmOriginalBidderId = null;
+  live.rtmOriginalBid = 0;
+  live.rtmCounterAllowed = false;
+  live.roundEndsAt = null;
+  live.pausedRemainingSec = 0;
+
+  const allFull = teams.length > 0 && teams.every((t) => computeTeamMetrics(t, players, config, live.roundType).openSlots === 0);
+  if (allFull) {
+    live.phase = 'COMPLETED';
+    live.lastEventMsg = 'All franchises have completed their rosters. Auction Complete!';
+    auction.status = 'COMPLETED';
+    auction.live_state = live;
+    return auction;
+  }
+
+  const hasMainPool = players.some((p) => p.status === 'POOL');
+  if (!hasMainPool && live.roundType === 'MAIN') {
+    const unsoldList = players.filter((p) => p.status === 'UNSOLD');
+    if (unsoldList.length > 0) {
+      unsoldList.forEach((p) => {
+        p.status = 'UNSOLD_QUEUE';
+      });
+      live.roundType = 'UNSOLD';
+    }
+  }
+
+  const hasUnsoldQueue = players.some((p) => p.status === 'UNSOLD_QUEUE');
+  if (!hasMainPool && !hasUnsoldQueue) {
+    live.phase = 'COMPLETED';
+    live.lastEventMsg = 'All players in Main Pool and Unsold List have been processed.';
+    auction.status = 'COMPLETED';
+    auction.live_state = live;
+    return auction;
+  }
+
+  live.phase = 'IDLE';
+  auction.status = live.roundType === 'UNSOLD' ? 'UNSOLD_ROUND' : 'LIVE';
+  live.lastEventMsg = `${live.lastEventMsg || 'Lot settled.'} — Waiting for Management to present the next player.`;
+  auction.live_state = live;
+  return auction;
+}
+
 export function finalizePlayerSale(auction, winnerTeamId, finalPrice, viaRtm = false, nowMs = Date.now()) {
   const teams = Array.isArray(auction.teams) ? auction.teams : [];
   const players = Array.isArray(auction.players) ? auction.players : [];
@@ -376,7 +472,7 @@ export function finalizePlayerSale(auction, winnerTeamId, finalPrice, viaRtm = f
   const winnerTeam = teams.find((t) => t.id === winnerTeamId);
 
   if (!currentPlayer || !winnerTeam) {
-    return presentNextPlayer(auction, nowMs);
+    return advanceAfterLot(auction, nowMs);
   }
 
   const price = Math.max(0, Math.floor(Number(finalPrice) || 0));
@@ -395,7 +491,7 @@ export function finalizePlayerSale(auction, winnerTeamId, finalPrice, viaRtm = f
   const label = viaRtm ? 'SOLD VIA RTM' : 'SOLD';
   live.lastEventMsg = `${label}: ${currentPlayer.name} → ${winnerTeam.name} for ${price.toLocaleString()} PTS!`;
 
-  return presentNextPlayer(auction, nowMs);
+  return advanceAfterLot(auction, nowMs);
 }
 
 export function markCurrentPlayerUnsold(auction, nowMs = Date.now()) {
@@ -413,7 +509,7 @@ export function markCurrentPlayerUnsold(auction, nowMs = Date.now()) {
     }
   }
 
-  return presentNextPlayer(auction, nowMs);
+  return advanceAfterLot(auction, nowMs);
 }
 
 export function settleCurrentLot(auction, nowMs = Date.now()) {
@@ -585,6 +681,8 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
       rtmUsed: Number(t.rtmUsed) || 0,
       hasOwnerPassword: Boolean(t.ownerPassHash),
       allowedBuys: metrics.allowedBuys,
+      preAddedPlayers: metrics.preAddedPlayers,
+      preAddedCount: metrics.preAddedCount,
       preFilledSlots: metrics.preFilledSlots,
       soldCount: metrics.soldCount,
       filledSlots: metrics.filledSlots,
@@ -599,11 +697,36 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
     };
   });
 
-  const safePlayers = players.map((p) => ({
-    ...p,
-    photoUrl: p.photoUrl || '',
-    effectiveBasePrice: getEffectivePlayerBasePrice(p, config, live.roundType)
-  }));
+  const isAudienceViewer = (authContext?.role || 'audience') === 'audience';
+  const safePlayers = players.map((p) => {
+    if (isAudienceViewer && p.status === 'POOL') {
+      return {
+        id: p.id,
+        status: 'POOL',
+        orderIndex: p.orderIndex,
+        name: '',
+        uid: '',
+        role: '',
+        activeSkill: '',
+        loadout: '',
+        photoUrl: '',
+        customBasePrice: null,
+        previousTeamId: null,
+        previousTeamName: '',
+        previousPrice: 0,
+        soldToTeamId: null,
+        soldToTeamName: '',
+        soldPrice: 0,
+        viaRtm: false,
+        effectiveBasePrice: 0
+      };
+    }
+    return {
+      ...p,
+      photoUrl: p.photoUrl || '',
+      effectiveBasePrice: getEffectivePlayerBasePrice(p, config, live.roundType)
+    };
+  });
 
   const safeChat = Array.isArray(live.chatMessages)
     ? live.chatMessages

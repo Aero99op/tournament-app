@@ -740,6 +740,244 @@ input[type="file"].auc-input::file-selector-button {
   color: var(--text-secondary);
 }
 
+.auc-spotlight-idle.is-completed {
+  width: 100%;
+  padding: 20px 14px 16px;
+}
+
+.auc-completed-rosters {
+  margin-top: 16px;
+  text-align: left;
+  width: 100%;
+}
+
+.auc-final-rosters-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.auc-final-rosters-head strong {
+  font-family: var(--font-display);
+  font-size: 14px;
+  color: var(--gold-bright);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.auc-final-rosters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 10px;
+}
+
+.auc-final-team-card {
+  background: rgba(9, 14, 25, 0.88);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.auc-final-team-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.auc-final-team-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.auc-final-team-title strong {
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auc-final-team-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.auc-final-player-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auc-final-player-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.auc-final-player-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.auc-final-player-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auc-final-player-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(34, 211, 238, 0.14);
+  color: var(--cyan-bright);
+  flex-shrink: 0;
+}
+
+.auc-final-player-tag.pre {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--gold-bright);
+}
+
+.auc-final-player-price {
+  font-size: 10.5px;
+  color: var(--emerald-bright);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* MANUAL AUCTION START, PRESENTER & PRE-ADD PLAYERS */
+.auc-manual-control-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(11, 18, 32, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.auc-manual-mode-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.auc-manual-mode-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.auc-manual-present-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.auc-manual-player-select {
+  flex: 1 1 240px;
+  min-width: 180px;
+}
+
+.auc-preadd-section {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg-card-inset);
+  border: 1px solid rgba(34, 211, 238, 0.24);
+}
+
+.auc-preadd-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 9px;
+}
+
+.auc-preadd-head strong {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.auc-preadd-head span {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.auc-preadd-grid {
+  display: grid;
+  grid-template-columns: minmax(130px, 1.3fr) minmax(95px, 0.85fr) minmax(110px, 1fr) minmax(100px, 0.9fr) minmax(100px, 0.9fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.auc-preadd-list {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auc-preadd-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 12px;
+}
+
+.auc-preadd-chip-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .auc-spotlight-active {
   width: 100%;
   min-width: 0;
@@ -3431,10 +3669,10 @@ body[data-portal="audience"] .aud-bid-hero #auc-cur-bid {
   }
 }
 
-/* Up Next & Recent Hammer Results Companion Strip */
+/* Recent Hammer Results Companion Strip */
 .auc-aud-floor-extras {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 14px;
 }
 
@@ -4029,8 +4267,31 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
   #btn-mgmt-copy-players-csv,
   #btn-mgmt-import-bulk,
   #mgmt-pl-import-file,
+  #btn-mgmt-start-manual,
+  #mgmt-present-player-select,
+  #btn-mgmt-present-selected,
+  #btn-mgmt-complete-auction,
+  #btn-mgmt-pre-add-player,
+  #mgmt-pre-pl-name,
+  #mgmt-pre-pl-role,
+  #mgmt-pre-pl-skill,
+  #mgmt-pre-pl-uid,
+  #mgmt-pre-pl-price,
   .auc-hammer-grid button {
     min-height: 44px;
+  }
+  .auc-preadd-grid {
+    grid-template-columns: 1fr;
+  }
+  .auc-manual-present-row button,
+  .auc-manual-player-select {
+    width: 100%;
+  }
+  .auc-spotlight-idle.is-completed {
+    padding: 14px 8px;
+  }
+  .auc-final-rosters-grid {
+    grid-template-columns: 1fr;
   }
   .auc-rtm-banner {
     margin: 0 10px 10px;

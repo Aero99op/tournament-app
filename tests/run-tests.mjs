@@ -3057,4 +3057,311 @@ test('Mega Auction: Lossless Player Pool Export & Auto-Fill Import (RFC-4180 CSV
   }
 });
 
+test('Mega Auction: Team Edit Manual Pre-Added Players, Manual Auction Start & Player Presentation, and Final Squads Completion', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    // 1. Setup auction (squadSize = 3, purse = 30000)
+    const cr = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'Manual Control & PreAdd Arena',
+          managementPassword: 'ManualPass#2026',
+          config: { purseCap: 30000, squadSize: 3, stdBasePrice: 2000, reservePerSlot: 2000, lotDurationSec: 60 }
+        }
+      }),
+      cr
+    );
+    assert.equal(cr.statusCode, 201);
+    const aucId = cr.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(cr);
+
+    // 2. Create Team Alpha with 1 manual pre-added player directly via upsert-team (not in pool)
+    const createAlphaRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Team Alpha',
+          tag: 'ALP',
+          ownerPassword: 'alpha-owner-pass',
+          preAddedPlayers: [{ name: 'Alpha_PreCaptain', role: 'IGL', activeSkill: 'Alok', uid: '501', price: 6000 }]
+        }
+      }),
+      createAlphaRes
+    );
+    assert.equal(createAlphaRes.statusCode, 200);
+    assert.equal(createAlphaRes.body.auction.players.length, 0);
+    const tAlpha = createAlphaRes.body.auction.teams.find((t) => t.tag === 'ALP');
+    assert.equal(tAlpha.preAddedCount, 1);
+    assert.equal(tAlpha.filledSlots, 1);
+    assert.equal(tAlpha.openSlots, 2);
+    assert.equal(tAlpha.purseRemaining, 24000);
+    assert.equal(tAlpha.roster[0].name, 'Alpha_PreCaptain');
+    assert.equal(tAlpha.roster[0].status, 'PRE_ADDED');
+
+    // Create Team Bravo cleanly (empty preAdded, allowedBuys = 2 to test combined allowedBuys + preAdd non-double-count)
+    const createBravoRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'upsert-team', auctionId: aucId, name: 'Team Bravo', tag: 'BRV', ownerPassword: 'bravo-owner-pass', allowedBuys: 2 }
+      }),
+      createBravoRes
+    );
+    assert.equal(createBravoRes.statusCode, 200);
+    const tBravo = createBravoRes.body.auction.teams.find((t) => t.tag === 'BRV');
+    assert.equal(tBravo.filledSlots, 1);
+    assert.equal(tBravo.openSlots, 2);
+
+    // Non-management callers blocked (403) from add-team-pre-player & remove-team-pre-player
+    const unauthPre = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'add-team-pre-player', auctionId: aucId, teamId: tBravo.id, name: 'Unauthorized' }
+      }),
+      unauthPre
+    );
+    assert.equal(unauthPre.statusCode, 403);
+
+    // 3. Edit Team Bravo: add manual pre-player via add-team-pre-player (replaces anonymous slot cleanly!)
+    const preAddBrv1 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-team-pre-player',
+          auctionId: aucId,
+          teamId: tBravo.id,
+          name: 'Bravo_PreSniper',
+          role: 'Sniper',
+          activeSkill: 'Moco',
+          uid: '601',
+          price: 5000
+        }
+      }),
+      preAddBrv1
+    );
+    assert.equal(preAddBrv1.statusCode, 200);
+    assert.equal(preAddBrv1.body.auction.players.length, 0);
+    const brvAfterPre1 = preAddBrv1.body.auction.teams.find((t) => t.id === tBravo.id);
+    assert.equal(brvAfterPre1.preAddedCount, 1);
+    assert.equal(brvAfterPre1.preFilledSlots, 0);
+    assert.equal(brvAfterPre1.filledSlots, 1);
+    assert.equal(brvAfterPre1.openSlots, 2);
+    assert.equal(brvAfterPre1.purseRemaining, 25000);
+
+    // Price > remaining purse -> 400
+    const tooExpensivePre = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'add-team-pre-player', auctionId: aucId, teamId: tBravo.id, name: 'OverBudget', price: 26000 }
+      }),
+      tooExpensivePre
+    );
+    assert.equal(tooExpensivePre.statusCode, 400);
+
+    // Fill Bravo completely (2 more) -> 4th must fail with 400 Squad Full -> remove 1 and refund purse
+    const add2 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'add-team-pre-player', auctionId: aucId, teamId: tBravo.id, name: 'Temp_Slot_Fill', price: 4000 }
+      }),
+      add2
+    );
+    assert.equal(add2.statusCode, 200);
+    const tempId = add2.body.player.id;
+
+    const add3 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'add-team-pre-player', auctionId: aucId, teamId: tBravo.id, name: 'Temp_Slot_3', price: 1000 }
+      }),
+      add3
+    );
+    assert.equal(add3.statusCode, 200);
+    assert.equal(add3.body.auction.teams.find((t) => t.id === tBravo.id).openSlots, 0);
+
+    const add4 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'add-team-pre-player', auctionId: aucId, teamId: tBravo.id, name: 'Fourth_Overflow', price: 0 }
+      }),
+      add4
+    );
+    assert.equal(add4.statusCode, 400);
+
+    // Remove Temp_Slot_Fill & Temp_Slot_3 -> purse refunds 4000 + 1000 = back to 25000, leaving Bravo_PreSniper
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'remove-team-pre-player', auctionId: aucId, teamId: tBravo.id, playerId: tempId } }),
+      createRes()
+    );
+    const rm3 = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'remove-team-pre-player', auctionId: aucId, teamId: tBravo.id, playerId: add3.body.player.id } }),
+      rm3
+    );
+    assert.equal(rm3.statusCode, 200);
+    const brvCleaned = rm3.body.auction.teams.find((t) => t.id === tBravo.id);
+    assert.equal(brvCleaned.purseRemaining, 25000);
+    assert.equal(brvCleaned.preAddedCount, 1);
+
+    // 4. Add 2 pool players (First_In_Queue & Second_Chosen_Manually)
+    const addPoolRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          players: [
+            { name: 'First_In_Queue', uid: '701', role: 'Rusher', activeSkill: 'Tatsuya' },
+            { name: 'Second_Chosen_Manually', uid: '702', role: 'Supporter', activeSkill: 'Dimitri' }
+          ]
+        }
+      }),
+      addPoolRes
+    );
+    assert.equal(addPoolRes.statusCode, 200);
+    const pFirst = addPoolRes.body.auction.players.find((p) => p.name === 'First_In_Queue');
+    const pSecond = addPoolRes.body.auction.players.find((p) => p.name === 'Second_Chosen_Manually');
+
+    // 5. Start Auction Manually -> status becomes LIVE, phase stays IDLE, currentPlayer is null, manualPresentation = true
+    const startManualRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'START_MANUAL' } }),
+      startManualRes
+    );
+    assert.equal(startManualRes.statusCode, 200);
+    assert.equal(startManualRes.body.auction.status, 'LIVE');
+    assert.equal(startManualRes.body.auction.liveState.phase, 'IDLE');
+    assert.equal(startManualRes.body.auction.currentPlayer, null);
+    assert.equal(startManualRes.body.auction.config.manualPresentation, true);
+
+    // Claim owners to bid
+    const unlockOwner = async (teamId, pw) => {
+      const r = createRes();
+      await auctionHandler(createReq({ method: 'POST', url: '/api/auction', body: { action: 'unlock-owner', auctionId: aucId, portal: 'owner', teamId, password: pw } }), r);
+      assert.equal(r.statusCode, 200);
+      return extractCookiesHeader(r);
+    };
+    const alphaCk = await unlockOwner(tAlpha.id, 'alpha-owner-pass');
+    const bravoCk = await unlockOwner(tBravo.id, 'bravo-owner-pass');
+
+    // 6. Manually present Second_Chosen_Manually before First_In_Queue via JUMP_PLAYER
+    const present2Res = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: pSecond.id } }),
+      present2Res
+    );
+    assert.equal(present2Res.statusCode, 200);
+    assert.equal(present2Res.body.auction.liveState.phase, 'BIDDING');
+    assert.equal(present2Res.body.auction.currentPlayer.id, pSecond.id);
+
+    // Suspense check: while pFirst is still POOL and pSecond is ON_BLOCK, Audience GET redacts pFirst identity
+    const audMidGet = createRes();
+    await auctionHandler(createReq({ method: 'GET', url: `/api/auction?id=${aucId}&portal=audience`, query: { id: aucId, portal: 'audience' } }), audMidGet);
+    assert.equal(audMidGet.statusCode, 200);
+    assert.equal(audMidGet.body.auction.players.length, 2);
+    const audFirst = audMidGet.body.auction.players.find((p) => p.id === pFirst.id);
+    const audSecond = audMidGet.body.auction.players.find((p) => p.id === pSecond.id);
+    assert.equal(audFirst.status, 'POOL');
+    assert.equal(audFirst.name, '');
+    assert.equal(audFirst.uid, '');
+    assert.equal(audFirst.role, '');
+    assert.equal(audFirst.activeSkill, '');
+    assert.equal(audFirst.photoUrl, '');
+    assert.equal(audSecond.name, 'Second_Chosen_Manually');
+
+    // Claimed Owner GET still sees full upcoming pFirst identity
+    const ownerMidGet = createRes();
+    await auctionHandler(
+      createReq({ method: 'GET', url: `/api/auction?id=${aucId}&portal=owner`, query: { id: aucId, portal: 'owner' }, headers: { cookie: alphaCk } }),
+      ownerMidGet
+    );
+    assert.equal(ownerMidGet.statusCode, 200);
+    assert.equal(ownerMidGet.body.auction.players.find((p) => p.id === pFirst.id).name, 'First_In_Queue');
+
+    // Alpha bids 2000 & Management hammers SOLD -> in manual mode, holds at IDLE without auto-presenting First_In_Queue!
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: alphaCk }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }), createRes());
+    const sold2Res = createRes();
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' } }), sold2Res);
+    assert.equal(sold2Res.statusCode, 200);
+    assert.equal(sold2Res.body.auction.status, 'LIVE');
+    assert.equal(sold2Res.body.auction.liveState.phase, 'IDLE');
+    assert.equal(sold2Res.body.auction.currentPlayer, null);
+    assert.equal(sold2Res.body.auction.players.find((p) => p.id === pFirst.id).status, 'POOL');
+
+    // 7. Manually present First_In_Queue -> Bravo bids -> Hammer SOLD -> pool is exhausted -> status becomes COMPLETED!
+    const present1Res = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'JUMP_PLAYER', playerId: pFirst.id } }),
+      present1Res
+    );
+    assert.equal(present1Res.statusCode, 200);
+    assert.equal(present1Res.body.auction.currentPlayer.id, pFirst.id);
+
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: bravoCk }, body: { action: 'place-bid', auctionId: aucId, portal: 'owner' } }), createRes());
+    const sold1Res = createRes();
+    await auctionHandler(createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'FORCE_SOLD' } }), sold1Res);
+    assert.equal(sold1Res.statusCode, 200);
+    assert.equal(sold1Res.body.auction.status, 'COMPLETED');
+    assert.equal(sold1Res.body.auction.liveState.phase, 'COMPLETED');
+
+    // Audience GET sees finalized teams containing BOTH manual pre-added & auction-sold players
+    const audFinalGet = createRes();
+    await auctionHandler(createReq({ method: 'GET', url: `/api/auction?id=${aucId}&portal=audience`, query: { id: aucId, portal: 'audience' } }), audFinalGet);
+    assert.equal(audFinalGet.statusCode, 200);
+    assert.equal(audFinalGet.body.auction.status, 'COMPLETED');
+    const finalAlpha = audFinalGet.body.auction.teams.find((t) => t.id === tAlpha.id);
+    const finalBravo = audFinalGet.body.auction.teams.find((t) => t.id === tBravo.id);
+    assert.deepEqual(finalAlpha.roster.map((p) => p.name), ['Alpha_PreCaptain', 'Second_Chosen_Manually']);
+    assert.deepEqual(finalBravo.roster.map((p) => p.name), ['Bravo_PreSniper', 'First_In_Queue']);
+
+    // 8. RESET_AUCTION returns pool players to POOL while preserving manual pre-added team players & deducting their cost cleanly
+    const resetRes = createRes();
+    await auctionHandler(
+      createReq({ method: 'POST', url: '/api/auction', headers: { cookie: mgmtCookie }, body: { action: 'control-auction', auctionId: aucId, command: 'RESET_AUCTION' } }),
+      resetRes
+    );
+    assert.equal(resetRes.statusCode, 200);
+    const resetAlpha = resetRes.body.auction.teams.find((t) => t.id === tAlpha.id);
+    assert.equal(resetAlpha.preAddedCount, 1);
+    assert.equal(resetAlpha.purseRemaining, 24000);
+    assert.deepEqual(resetAlpha.roster.map((p) => p.name), ['Alpha_PreCaptain']);
+    assert.equal(resetRes.body.auction.players.every((p) => p.status === 'POOL'), true);
+  } finally {
+    mem.restore();
+  }
+});
+
+
 

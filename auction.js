@@ -8,7 +8,7 @@
   let globalViewerRole = 'audience';
   let auctionSummaries = [];
   let hasMasterEnvPassword = false;
-  let activePoolTab = 'QUEUE';
+  let activePoolTab = PORTAL_MODE === 'audience' ? 'SOLD' : 'QUEUE';
   let poolSearchQuery = '';
   let activeMgmtTab = 'tab-mgmt-hammer';
   let mgmtModalMode = 'unlock';
@@ -56,6 +56,8 @@
   let appliedBrandingSig = '';
   let pendingImportFilePlayers = null;
   let pendingImportFileName = '';
+  let draftTeamPreAddedPlayers = [];
+  let lastRenderedFinalRostersSig = '';
 
   // Live Auction Chat State
   let chatSending = false;
@@ -1356,6 +1358,147 @@
     }
   }
 
+  async function copyFinalRostersText() {
+    if (!currentAuction) return;
+    const teams = currentAuction.teams || [];
+    const lines = [`${currentAuction.title || 'Auction'} — Final Teams & Players`, ''];
+    teams.forEach((t, idx) => {
+      const roster = Array.isArray(t.roster) ? t.roster : [];
+      const playerLines = roster.map((pl) => {
+        const tag = pl.status === 'PRE_ADDED' ? 'Pre-Added' : pl.status === 'RETAINED' ? 'Retained' : pl.viaRtm ? 'RTM' : 'Sold';
+        const priceNote = Number(pl.soldPrice) > 0 ? ` - ${fmtPts(pl.soldPrice)}` : '';
+        return `  - ${pl.name} (${tag}${priceNote})`;
+      });
+      if (Number(t.preFilledSlots) > 0) {
+        playerLines.push(`  - [${t.preFilledSlots} Pre-Retained Slot(s)]`);
+      }
+      lines.push(`${idx + 1}. ${t.name} (${t.tag || ''}) | Slots: ${t.filledSlots}/${currentAuction.config?.squadSize || 4} | Purse Left: ${fmtPts(t.purseRemaining)}`);
+      if (playerLines.length > 0) {
+        lines.push(...playerLines);
+      } else {
+        lines.push('  - No players acquired');
+      }
+      lines.push('');
+    });
+    const text = lines.join('\n').trim();
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('Clipboard unavailable');
+      }
+    } catch (e) {
+      const tmp = document.createElement('textarea');
+      tmp.value = text;
+      tmp.style.position = 'fixed';
+      tmp.style.opacity = '0';
+      document.body.appendChild(tmp);
+      tmp.focus();
+      tmp.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(tmp);
+      if (!ok) {
+        showToast('Could not copy final teams list.', 'error');
+        return;
+      }
+    }
+    showToast('Final teams & players list copied to clipboard!', 'success');
+  }
+
+  function renderCompletedRostersSummary() {
+    const box = document.getElementById('auc-completed-rosters');
+    const idleBox = document.getElementById('auc-spotlight-idle');
+    if (!box || !currentAuction) return;
+
+    const isDone = currentAuction.status === 'COMPLETED' || currentAuction.liveState?.phase === 'COMPLETED';
+    if (idleBox) idleBox.classList.toggle('is-completed', isDone);
+    if (!isDone) {
+      box.style.display = 'none';
+      return;
+    }
+
+    box.style.display = 'block';
+    const teams = currentAuction.teams || [];
+    const cfg = currentAuction.config || {};
+    const sig = JSON.stringify(
+      teams.map((t) => [
+        t.id,
+        t.name,
+        t.tag,
+        t.color,
+        t.filledSlots,
+        t.purseRemaining,
+        t.preFilledSlots,
+        (t.roster || []).map((pl) => `${pl.id}:${pl.name}:${pl.status}:${pl.soldPrice}:${pl.viaRtm ? 1 : 0}`)
+      ])
+    );
+    if (sig === lastRenderedFinalRostersSig && box.innerHTML) {
+      return;
+    }
+    lastRenderedFinalRostersSig = sig;
+
+    if (teams.length === 0) {
+      box.innerHTML = '<div class="auc-muted-empty">No franchises participated in this auction.</div>';
+      return;
+    }
+
+    const cardsHtml = teams
+      .map((t) => {
+        const roster = Array.isArray(t.roster) ? t.roster : [];
+        const logoHtml =
+          typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/')
+            ? `<img class="auc-tc-logo" src="${escapeHtml(t.logoUrl)}" alt="${escapeHtml(t.tag)} logo">`
+            : `<span class="auc-tc-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>`;
+
+        const itemsHtml = roster
+          .map((pl, idx) => {
+            const isPre = pl.status === 'PRE_ADDED';
+            const tagLabel = isPre ? 'PRE-ADDED' : pl.status === 'RETAINED' ? 'RETAIN' : pl.viaRtm ? 'RTM' : 'SOLD';
+            const tagCls = isPre ? 'auc-final-player-tag pre' : 'auc-final-player-tag';
+            const priceTxt = Number(pl.soldPrice) > 0 ? fmtPts(pl.soldPrice) : isPre ? 'Pre-Squad' : fmtPts(0);
+            return `
+              <li class="auc-final-player-item">
+                <span class="auc-final-player-name">${idx + 1}. <span>${escapeHtml(pl.name)}</span></span>
+                <span style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+                  <span class="${tagCls}">${tagLabel}</span>
+                  <span class="auc-final-player-price">${escapeHtml(priceTxt)}</span>
+                </span>
+              </li>`;
+          })
+          .join('');
+
+        const preSlotsHtml =
+          Number(t.preFilledSlots) > 0
+            ? `<li class="auc-final-player-item"><span class="auc-final-player-name"><span>${t.preFilledSlots} Pre-Retained Slot${t.preFilledSlots > 1 ? 's' : ''}</span></span><span class="auc-final-player-tag pre">PRESET</span></li>`
+            : '';
+
+        const listContent =
+          itemsHtml || preSlotsHtml
+            ? itemsHtml + preSlotsHtml
+            : '<li class="auc-muted-empty" style="padding:6px 4px; font-size:11px;">No players acquired</li>';
+
+        return `
+          <div class="auc-final-team-card">
+            <div class="auc-final-team-head">
+              <div class="auc-final-team-title">
+                ${logoHtml}
+                <strong>${escapeHtml(t.name)}</strong>
+              </div>
+              <span class="auc-final-team-meta">${t.filledSlots}/${cfg.squadSize || 4} &bull; ${fmtPts(t.purseRemaining)}</span>
+            </div>
+            <ul class="auc-final-player-list">${listContent}</ul>
+          </div>`;
+      })
+      .join('');
+
+    box.innerHTML = `
+      <div class="auc-final-rosters-head">
+        <strong>Final Teams &amp; Player Rosters</strong>
+        <button type="button" class="auc-btn-ghost" data-auc-action="copy-final-rosters">Copy Final Teams List</button>
+      </div>
+      <div class="auc-final-rosters-grid">${cardsHtml}</div>`;
+  }
+
   function renderStageAndOwnerDeck() {
     const emptyEl = document.getElementById('auc-empty-state');
     const workEl = document.getElementById('auc-live-workspace');
@@ -1399,16 +1542,31 @@
       const h = document.getElementById('auc-idle-heading');
       const s = document.getElementById('auc-idle-sub');
       if (h && s) {
-        if (currentAuction.status === 'COMPLETED') {
-          h.textContent = 'Mega Auction Completed';
-          s.textContent = 'All queued and unsold players have been processed. Review finalized franchise rosters below.';
+        if (currentAuction.status === 'COMPLETED' || live.phase === 'COMPLETED') {
+          h.textContent = 'Mega Auction Completed — Final Squads';
+          s.textContent = 'All teams and their finalized players are listed below.';
+        } else if (currentAuction.status === 'LIVE' || currentAuction.status === 'UNSOLD_ROUND') {
+          h.textContent = 'Auction is LIVE — Waiting for Next Player';
+          s.textContent =
+            PORTAL_MODE === 'management'
+              ? 'Select a player from Live Hammer or the Player Pool to present to the Bidding Table.'
+              : 'Management is selecting the next player to present to the Bidding Table.';
         } else {
           h.textContent = 'Ready at the Bidding Table';
-          s.textContent = 'Management will start presenting players from the pool shortly.';
+          s.textContent =
+            PORTAL_MODE === 'management'
+              ? 'Use Live Hammer below to start auto or manual presentation.'
+              : 'Management will start presenting players from the pool shortly.';
         }
       }
+      renderCompletedRostersSummary();
     } else {
-      if (idleBox) idleBox.style.display = 'none';
+      if (idleBox) {
+        idleBox.style.display = 'none';
+        idleBox.classList.remove('is-completed');
+      }
+      const rostersBox = document.getElementById('auc-completed-rosters');
+      if (rostersBox) rostersBox.style.display = 'none';
       if (actBox) actBox.style.display = 'block';
 
       const cardEl = document.getElementById('auc-trump-card');
@@ -1976,9 +2134,10 @@
                     </div>
                   </div>
                   <div>
+                    ${p.status === 'PRE_ADDED' ? '<span class="auc-pill-info" style="font-size:9px; margin-right:4px;">PRE-ADDED</span>' : ''}
                     ${p.status === 'RETAINED' ? '<span class="auc-pill-info" style="font-size:9px; margin-right:4px;">RETAIN</span>' : ''}
                     ${p.viaRtm ? '<span class="auc-tag-rtm" style="font-size:9px; margin-right:4px;">RTM</span>' : ''}
-                    <strong>${fmtPts(p.soldPrice)}</strong>
+                    <strong>${p.status === 'PRE_ADDED' && !(Number(p.soldPrice) > 0) ? 'Pre-Squad' : fmtPts(p.soldPrice)}</strong>
                   </div>
                 </div>`;
                   }
@@ -2040,12 +2199,21 @@
     const isMgmt = PORTAL_MODE === 'management' && currentAuction.viewerRole === 'management';
     if (actTh) actTh.style.display = isMgmt ? 'table-cell' : 'none';
 
+    if (PORTAL_MODE === 'audience' && activePoolTab === 'QUEUE') {
+      activePoolTab = 'SOLD';
+      document.querySelectorAll('#auc-pool-tabs [data-pool-tab]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-pool-tab') === activePoolTab);
+      });
+    }
+
     const players = currentAuction.players || [];
-    const queueList = players.filter((p) => p.status === 'POOL' || p.status === 'ON_BLOCK');
+    const queueRaw = players.filter((p) => p.status === 'POOL' || p.status === 'ON_BLOCK');
+    const queueList = queueRaw.filter((p) => p.status === 'ON_BLOCK' || String(p.name || '').trim() !== '');
+    const hiddenPoolCount = queueRaw.length - queueList.length;
     const unsoldList = players.filter((p) => p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE' || p.status === 'UNSOLD_FINAL');
     const soldList = players.filter((p) => p.status === 'SOLD' || p.status === 'RETAINED');
 
-    setElText('cnt-queue', String(queueList.length));
+    setElText('cnt-queue', String(queueRaw.length));
     setElText('cnt-unsold', String(unsoldList.length));
     setElText('cnt-sold', String(soldList.length));
 
@@ -2066,6 +2234,8 @@
       if (q) {
         const tabLabel = activePoolTab === 'UNSOLD' ? 'Unsold List' : activePoolTab === 'SOLD' ? 'Sold & Retained' : 'Upcoming Queue';
         tbody.innerHTML = `<tr><td colspan="${isMgmt ? 6 : 5}" class="auc-muted-empty">No players match &ldquo;${escapeHtml(rawQuery)}&rdquo; in ${tabLabel}. <button type="button" class="auc-btn-ghost" style="margin-left:8px;" data-auc-action="clear-pool-search">Clear Search</button></td></tr>`;
+      } else if (activePoolTab === 'QUEUE' && hiddenPoolCount > 0) {
+        tbody.innerHTML = `<tr><td colspan="${isMgmt ? 6 : 5}" class="auc-muted-empty">Upcoming player queue (${hiddenPoolCount} remaining) is hidden for suspense — unlock your franchise team above to view.</td></tr>`;
       } else {
         tbody.innerHTML = `<tr><td colspan="${isMgmt ? 6 : 5}" class="auc-muted-empty">No players in this list yet.</td></tr>`;
       }
@@ -2117,6 +2287,39 @@
       .join('');
   }
 
+  function renderTeamEditPreAddedList() {
+    const listEl = document.getElementById('mgmt-team-preadded-list');
+    if (!listEl) return;
+    const editId = document.getElementById('mgmt-team-edit-id')?.value || '';
+    let preList = draftTeamPreAddedPlayers;
+    if (editId && currentAuction) {
+      const tm = (currentAuction.teams || []).find((t) => t.id === editId);
+      preList = Array.isArray(tm?.preAddedPlayers) ? tm.preAddedPlayers : [];
+    }
+    if (!preList.length) {
+      listEl.innerHTML = '<div class="auc-muted-empty" style="padding:6px 4px; font-size:11.5px;">No manual pre-added players on this franchise yet.</div>';
+      return;
+    }
+    listEl.innerHTML = preList
+      .map((pl) => {
+        const metaParts = [pl.role || 'Flex'];
+        if (pl.activeSkill) metaParts.push(pl.activeSkill);
+        if (pl.uid) metaParts.push(`UID: ${pl.uid}`);
+        const priceNum = Math.max(0, Number(pl.price ?? pl.soldPrice) || 0);
+        const priceLabel = priceNum > 0 ? fmtPts(priceNum) : 'Pre-Squad (0 PTS)';
+        return `
+          <div class="auc-preadd-chip">
+            <div class="auc-preadd-chip-info">
+              <strong>${escapeHtml(pl.name)}</strong>
+              <span class="auc-pill-muted">${escapeHtml(metaParts.join(' • '))}</span>
+              <span style="font-size:11px; color:#34d399;">${escapeHtml(priceLabel)}</span>
+            </div>
+            <button type="button" class="auc-btn-danger-sm" style="padding:3px 9px; font-size:11px;" data-auc-action="remove-pre-player" data-pre-id="${escapeHtml(pl.id)}">Remove</button>
+          </div>`;
+      })
+      .join('');
+  }
+
   function renderManagementDock() {
     const dock = document.getElementById('auc-mgmt-dock');
     if (!dock) return;
@@ -2144,6 +2347,65 @@
       allowedBuysInput.max = String(cfg.squadSize ?? 30);
     }
 
+    // Sync Manual Start & Presentation Mode Controls
+    const manualToggle = document.getElementById('mgmt-manual-mode-toggle');
+    if (manualToggle) {
+      manualToggle.checked = Boolean(cfg.manualPresentation);
+    }
+    const manualPill = document.getElementById('mgmt-manual-mode-pill');
+    if (manualPill) {
+      manualPill.textContent = cfg.manualPresentation ? 'Manual Presentation' : 'Auto Progression';
+    }
+    const startManualBtn = document.getElementById('btn-mgmt-start-manual');
+    if (startManualBtn) {
+      const livePhase = currentAuction.liveState?.phase || 'IDLE';
+      const isFloorLive =
+        currentAuction.status === 'LIVE' ||
+        currentAuction.status === 'UNSOLD_ROUND' ||
+        livePhase === 'BIDDING' ||
+        livePhase === 'PAUSED' ||
+        livePhase === 'RTM_PENDING' ||
+        livePhase === 'RTM_COUNTER' ||
+        livePhase === 'RTM_FINAL';
+      startManualBtn.disabled = isFloorLive;
+      startManualBtn.textContent = isFloorLive ? 'Auction Floor Live' : 'Start Auction Manually';
+    }
+
+    const presentSel = document.getElementById('mgmt-present-player-select');
+    if (presentSel) {
+      const prevVal = presentSel.value;
+      const allPlayers = currentAuction.players || [];
+      const mainAvail = allPlayers.filter((p) => p.status === 'POOL');
+      const unsoldAvail = allPlayers.filter((p) => p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE');
+      let optHtml = '<option value="">Select a player from pool...</option>';
+      if (mainAvail.length > 0) {
+        optHtml +=
+          '<optgroup label="Main Auction Pool">' +
+          mainAvail
+            .map(
+              (p) =>
+                `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.role || 'Flex')} • ${fmtPts(p.effectiveBasePrice)})</option>`
+            )
+            .join('') +
+          '</optgroup>';
+      }
+      if (unsoldAvail.length > 0) {
+        optHtml +=
+          '<optgroup label="Unsold Pool">' +
+          unsoldAvail
+            .map(
+              (p) =>
+                `<option value="${escapeHtml(p.id)}">[Unsold] ${escapeHtml(p.name)} (${escapeHtml(p.role || 'Flex')} • ${fmtPts(p.effectiveBasePrice)})</option>`
+            )
+            .join('') +
+          '</optgroup>';
+      }
+      presentSel.innerHTML = optHtml;
+      if (prevVal && (mainAvail.some((p) => p.id === prevVal) || unsoldAvail.some((p) => p.id === prevVal))) {
+        presentSel.value = prevVal;
+      }
+    }
+
     // Management Teams List
     const teamsListEl = document.getElementById('auc-mgmt-teams-list');
     if (teamsListEl) {
@@ -2162,7 +2424,7 @@
                   }
                   <div>
                     <strong>${escapeHtml(t.name)}</strong> (${escapeHtml(t.tag)})
-                    <div style="font-size:11px; color:#94a3b8;">Purse: ${fmtPts(t.purseRemaining)} &bull; Slots: ${t.filledSlots}/${cfg.squadSize} (${t.openSlots} buys left${t.preFilledSlots > 0 ? ` • ${t.preFilledSlots} Pre-Retained` : ''}) &bull; RTM: ${t.rtmCardsRemaining} &bull; ${t.hasOwnerPassword ? 'Password Protected' : 'No Password'}</div>
+                    <div style="font-size:11px; color:#94a3b8;">Purse: ${fmtPts(t.purseRemaining)} &bull; Slots: ${t.filledSlots}/${cfg.squadSize} (${t.openSlots} buys left${t.preAddedCount > 0 ? ` • ${t.preAddedCount} Pre-Added` : ''}${t.preFilledSlots > 0 ? ` • ${t.preFilledSlots} Pre-Retained` : ''}) &bull; RTM: ${t.rtmCardsRemaining} &bull; ${t.hasOwnerPassword ? 'Password Protected' : 'No Password'}</div>
                   </div>
                 </div>
                 <div style="display:flex; gap:6px;">
@@ -2173,6 +2435,7 @@
               )
               .join('');
     }
+    renderTeamEditPreAddedList();
 
     // Populate Rules Form once per auction selection (or after reset)
     const sig = `${currentAuction.id}:${currentAuction.updatedAt}`;
@@ -2268,43 +2531,6 @@
 
     const teamMap = new Map(teams.map((t) => [t.id, t]));
 
-    const upNextEl = document.getElementById('auc-aud-up-next');
-    if (upNextEl) {
-      const inUnsold = live.roundType === 'UNSOLD';
-      const upcoming = players
-        .filter((p) => {
-          if (p.id === live.currentPlayerId) return false;
-          return inUnsold ? p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE' : p.status === 'POOL';
-        })
-        .slice(0, 3);
-
-      if (upcoming.length === 0) {
-        upNextEl.innerHTML = '<div class="auc-muted-empty" style="padding:10px 4px;">No upcoming players queued.</div>';
-      } else {
-        upNextEl.innerHTML = upcoming
-          .map((p, idx) => {
-            const lotNum = Number.isFinite(Number(p.orderIndex)) ? Number(p.orderIndex) + 1 : idx + 1;
-            const prevTeam = p.previousTeamId ? teamMap.get(p.previousTeamId) : null;
-            const hasRtm = Boolean(prevTeam && prevTeam.rtmCardsRemaining > 0);
-            return `
-              <div class="auc-aud-mini-row">
-                <div class="auc-aud-mini-main">
-                  <span class="auc-aud-mini-lot">#${String(lotNum).padStart(2, '0')}</span>
-                  <div class="auc-aud-mini-text">
-                    <strong>${escapeHtml(p.name)}</strong>
-                    <span class="auc-aud-mini-sub">${escapeHtml(p.role || 'FLEX')}${p.activeSkill ? ' • ' + escapeHtml(p.activeSkill) : ''}</span>
-                  </div>
-                </div>
-                <div class="auc-aud-mini-meta">
-                  ${hasRtm ? '<span class="auc-tag-rtm" style="font-size:9px;">RTM</span>' : ''}
-                  <span class="auc-aud-mini-price">${fmtPts(p.effectiveBasePrice)}</span>
-                </div>
-              </div>`;
-          })
-          .join('');
-      }
-    }
-
     const recentEl = document.getElementById('auc-aud-recent-sales');
     if (recentEl) {
       const recent = [...soldPlayers]
@@ -2313,7 +2539,7 @@
             (new Date(b.soldAt || 0).getTime() || 0) - (new Date(a.soldAt || 0).getTime() || 0) ||
             (Number(b.orderIndex) || 0) - (Number(a.orderIndex) || 0)
         )
-        .slice(0, 3);
+        .slice(0, 4);
 
       if (recent.length === 0) {
         recentEl.innerHTML = '<div class="auc-muted-empty" style="padding:10px 4px;">Waiting for the first hammer sale...</div>';
@@ -2943,6 +3169,21 @@
   function exportCsvResults() {
     if (!currentAuction) return;
     const rows = [['Name', 'UID', 'Role', 'ActiveSkill', 'Loadout', 'Status', 'Team', 'FinalPrice', 'ViaRTM']];
+    for (const tm of currentAuction.teams || []) {
+      for (const pre of tm.preAddedPlayers || []) {
+        rows.push([
+          pre.name || '',
+          pre.uid || '',
+          pre.role || '',
+          pre.activeSkill || '',
+          pre.loadout || '',
+          'PRE_ADDED',
+          tm.name || '',
+          String(pre.price ?? pre.soldPrice ?? 0),
+          'NO'
+        ]);
+      }
+    }
     for (const p of currentAuction.players || []) {
       rows.push([
         p.name || '',
@@ -3078,6 +3319,8 @@
         if (data.auction) {
           currentAuction = data.auction;
           lastRenderedChatSig = '';
+          lastRenderedFinalRostersSig = '';
+          draftTeamPreAddedPlayers = [];
           setUrlAuctionId(id);
           renderAll();
         }
@@ -3422,18 +3665,70 @@
       document.querySelectorAll('.auc-mgmt-tab-panel').forEach((p) => p.classList.toggle('active', p.id === activeMgmtTab));
     });
 
+    // Completed Final Teams Copy Button
+    document.getElementById('auc-completed-rosters')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-auc-action="copy-final-rosters"]');
+      if (btn) copyFinalRostersText();
+    });
+
+    // Manual Presentation Mode & Present Selected Player Controls
+    document.getElementById('mgmt-manual-mode-toggle')?.addEventListener('change', async (e) => {
+      if (!currentAuction) return;
+      const enabled = Boolean(e.target.checked);
+      try {
+        await apiPostAuction({
+          action: 'control-auction',
+          auctionId: currentAuction.id,
+          command: 'SET_MANUAL_MODE',
+          manualPresentation: enabled
+        });
+        renderAll();
+        showToast(
+          enabled ? 'Manual Presentation Mode enabled.' : 'Auto Progression Mode enabled.',
+          'success'
+        );
+      } catch (err) {
+        e.target.checked = !enabled;
+        showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-mgmt-present-selected')?.addEventListener('click', async () => {
+      if (!currentAuction) return;
+      const pid = document.getElementById('mgmt-present-player-select')?.value || '';
+      if (!pid) {
+        showToast('Please select a player from the dropdown first.', 'error');
+        return;
+      }
+      try {
+        await apiPostAuction({
+          action: 'control-auction',
+          auctionId: currentAuction.id,
+          command: 'JUMP_PLAYER',
+          playerId: pid
+        });
+        renderAll();
+        showToast('Player presented to the Bidding Table!', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
     // Hammer Commands
     document.getElementById('tab-mgmt-hammer')?.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-auc-cmd]');
       if (!btn || !currentAuction) return;
       const cmd = btn.getAttribute('data-auc-cmd');
-      if (cmd === 'RESET_AUCTION' && !window.confirm('Reset all sold prices, purses, and return every player to the pool?')) {
+      if (cmd === 'RESET_AUCTION' && !window.confirm('Reset all sold prices, purses, and return every pool player to the queue? (Manual pre-added team players stay intact.)')) {
+        return;
+      }
+      if (cmd === 'COMPLETE' && !window.confirm('End the auction now and show the finalized Teams & Players list across all portals?')) {
         return;
       }
       try {
         await apiPostAuction({ action: 'control-auction', auctionId: currentAuction.id, command: cmd });
         renderAll();
-        showToast(`Command executed: ${cmd.replace('_', ' ')}`, 'success');
+        showToast(`Command executed: ${cmd.replace(/_/g, ' ')}`, 'success');
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -3496,8 +3791,12 @@
         if (pendingTeamLogo !== null) {
           teamPayload.logoUrl = pendingTeamLogo;
         }
+        if (!teamPayload.teamId && draftTeamPreAddedPlayers.length > 0) {
+          teamPayload.preAddedPlayers = draftTeamPreAddedPlayers;
+        }
         await apiPostAuction(teamPayload);
         pendingTeamLogo = null;
+        draftTeamPreAddedPlayers = [];
         const logoInput = document.getElementById('mgmt-team-logo');
         if (logoInput) logoInput.value = '';
         setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', '');
@@ -3510,6 +3809,7 @@
         setElVal('mgmt-team-rtm', '');
         setElVal('mgmt-team-allowed-buys', '');
         setElDisplay('btn-mgmt-cancel-team', 'none');
+        renderTeamEditPreAddedList();
         renderAll();
         showToast('Franchise saved.', 'success');
       } catch (err) {
@@ -3517,8 +3817,101 @@
       }
     });
 
+    document.getElementById('btn-mgmt-pre-add-player')?.addEventListener('click', async () => {
+      if (!currentAuction) return;
+      const name = document.getElementById('mgmt-pre-pl-name')?.value.trim() || '';
+      if (!name) {
+        showToast('Enter player name before pre-adding.', 'error');
+        return;
+      }
+      const role = document.getElementById('mgmt-pre-pl-role')?.value || 'Flex';
+      const activeSkill = document.getElementById('mgmt-pre-pl-skill')?.value.trim() || '';
+      const uid = document.getElementById('mgmt-pre-pl-uid')?.value.trim() || '';
+      const rawPrice = document.getElementById('mgmt-pre-pl-price')?.value || '';
+      const price = rawPrice !== '' ? Math.max(0, Math.floor(Number(rawPrice) || 0)) : 0;
+      const editTeamId = document.getElementById('mgmt-team-edit-id')?.value || '';
+
+      if (!editTeamId) {
+        const squadCap = Math.max(1, Number(currentAuction.config?.squadSize) || 4);
+        if (draftTeamPreAddedPlayers.length >= squadCap) {
+          showToast(`Cannot pre-add more than squad size (${squadCap}).`, 'error');
+          return;
+        }
+        draftTeamPreAddedPlayers.push({
+          id: 'draft_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+          name,
+          role,
+          activeSkill,
+          uid,
+          price
+        });
+        setElVal('mgmt-pre-pl-name', '');
+        setElVal('mgmt-pre-pl-skill', '');
+        setElVal('mgmt-pre-pl-uid', '');
+        setElVal('mgmt-pre-pl-price', '');
+        renderTeamEditPreAddedList();
+        showToast(`Staged ${name} — click Save Franchise to create team with player.`, 'info');
+        return;
+      }
+
+      try {
+        const res = await apiPostAuction({
+          action: 'add-team-pre-player',
+          auctionId: currentAuction.id,
+          teamId: editTeamId,
+          name,
+          role,
+          activeSkill,
+          uid,
+          price
+        });
+        setElVal('mgmt-pre-pl-name', '');
+        setElVal('mgmt-pre-pl-skill', '');
+        setElVal('mgmt-pre-pl-uid', '');
+        setElVal('mgmt-pre-pl-price', '');
+        const updatedTm = (res?.auction?.teams || []).find((t) => t.id === editTeamId);
+        if (updatedTm) {
+          setElVal('mgmt-team-purse-rem', updatedTm.purseRemaining ?? '');
+        }
+        renderAll();
+        showToast(`${name} pre-added directly to franchise.`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('mgmt-team-preadded-list')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-auc-action="remove-pre-player"]');
+      if (!btn || !currentAuction) return;
+      const preId = btn.getAttribute('data-pre-id');
+      if (!preId) return;
+      const editTeamId = document.getElementById('mgmt-team-edit-id')?.value || '';
+      if (!editTeamId) {
+        draftTeamPreAddedPlayers = draftTeamPreAddedPlayers.filter((pl) => pl.id !== preId);
+        renderTeamEditPreAddedList();
+        return;
+      }
+      try {
+        const res = await apiPostAuction({
+          action: 'remove-team-pre-player',
+          auctionId: currentAuction.id,
+          teamId: editTeamId,
+          playerId: preId
+        });
+        const updatedTm = (res?.auction?.teams || []).find((t) => t.id === editTeamId);
+        if (updatedTm) {
+          setElVal('mgmt-team-purse-rem', updatedTm.purseRemaining ?? '');
+        }
+        renderAll();
+        showToast('Pre-added player removed from franchise.', 'info');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
     document.getElementById('btn-mgmt-cancel-team')?.addEventListener('click', () => {
       pendingTeamLogo = null;
+      draftTeamPreAddedPlayers = [];
       const logoInput = document.getElementById('mgmt-team-logo');
       if (logoInput) logoInput.value = '';
       setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', '');
@@ -3531,6 +3924,7 @@
       setElVal('mgmt-team-rtm', '');
       setElVal('mgmt-team-allowed-buys', '');
       setElDisplay('btn-mgmt-cancel-team', 'none');
+      renderTeamEditPreAddedList();
     });
 
     document.getElementById('auc-mgmt-teams-list')?.addEventListener('click', async (e) => {
@@ -3542,6 +3936,7 @@
         const tm = (currentAuction.teams || []).find((t) => t.id === tid);
         if (!tm) return;
         pendingTeamLogo = null;
+        draftTeamPreAddedPlayers = [];
         const logoInput = document.getElementById('mgmt-team-logo');
         if (logoInput) logoInput.value = '';
         setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', tm.logoUrl || '');
@@ -3555,6 +3950,7 @@
         setElVal('mgmt-team-rtm', tm.rtmCardsRemaining ?? '');
         setElVal('mgmt-team-allowed-buys', tm.allowedBuys ?? '');
         setElDisplay('btn-mgmt-cancel-team', 'inline-flex');
+        renderTeamEditPreAddedList();
       } else if (act === 'delete-team') {
         if (!window.confirm('Delete this franchise? Its players will return to the pool.')) return;
         try {

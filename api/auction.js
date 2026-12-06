@@ -1177,7 +1177,11 @@ export default async function handler(req, res) {
         }
       }
       const baseNextConfig = body.useCplPreset ? { ...CPL_PRESET_CONFIG } : normalizeConfig(body.config || auction.config);
-      const nextConfig = { ...baseNextConfig, branding: nextBranding };
+      const nextManual =
+        body.config && body.config.manualPresentation !== undefined
+          ? Boolean(body.config.manualPresentation)
+          : Boolean(auction.config?.manualPresentation);
+      const nextConfig = { ...baseNextConfig, manualPresentation: nextManual, branding: nextBranding };
       auction.config = nextConfig;
 
       // Sync unassigned/fresh team purses & RTM cards if requested or while in SETUP
@@ -1234,6 +1238,26 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
+    const sanitizePreAddedPlayersList = (rawList) => {
+      if (!Array.isArray(rawList)) return [];
+      return rawList
+        .slice(0, 30)
+        .map((item) => {
+          const nm = sanitizeText(item?.name || '', 50);
+          if (!nm) return null;
+          return {
+            id: sanitizeText(item?.id || '', 64) || 'pre_' + crypto.randomBytes(5).toString('hex'),
+            name: nm,
+            uid: sanitizeText(item?.uid || '', 32),
+            role: sanitizeText(item?.role || 'Flex', 32) || 'Flex',
+            activeSkill: sanitizeText(item?.activeSkill || '', 40),
+            loadout: sanitizeText(item?.loadout || '', 40),
+            price: Math.max(0, Math.floor(Number(item?.price ?? item?.soldPrice) || 0))
+          };
+        })
+        .filter(Boolean);
+    };
+
     // 9. Create / Edit Franchise Team & Owner Password
     if (action === 'upsert-team') {
       const name = sanitizeText(body.name, 40);
@@ -1272,6 +1296,12 @@ export default async function handler(req, res) {
         }
       }
 
+      const hasPreAddedField = Array.isArray(body.preAddedPlayers);
+      const parsedPreAdded = hasPreAddedField ? sanitizePreAddedPlayersList(body.preAddedPlayers) : null;
+      if (parsedPreAdded && parsedPreAdded.length > config.squadSize) {
+        return res.status(400).json({ error: `Pre-added players cannot exceed squad size (${config.squadSize}).` });
+      }
+
       if (existingIdx >= 0) {
         const existing = { ...teams[existingIdx] };
         existing.name = name;
@@ -1282,6 +1312,11 @@ export default async function handler(req, res) {
         }
         if (hasAllowedBuysField) {
           existing.allowedBuys = parsedAllowedBuys;
+        }
+        if (parsedPreAdded !== null) {
+          existing.preAddedPlayers = parsedPreAdded;
+        } else if (!Array.isArray(existing.preAddedPlayers)) {
+          existing.preAddedPlayers = [];
         }
         if (body.purseTotal !== undefined && body.purseTotal !== '') {
           existing.purseTotal = Math.max(0, Math.floor(Number(body.purseTotal)));
@@ -1311,6 +1346,11 @@ export default async function handler(req, res) {
           body.rtmCardsRemaining !== undefined && body.rtmCardsRemaining !== ''
             ? Math.max(0, Math.floor(Number(body.rtmCardsRemaining)))
             : config.maxRtmCards;
+        const preList = parsedPreAdded || [];
+        const preCost = preList.reduce((sum, p) => sum + (Number(p.price) || 0), 0);
+        if (preCost > purseTotal) {
+          return res.status(400).json({ error: `Pre-added players total cost (${preCost.toLocaleString()} PTS) exceeds franchise purse (${purseTotal.toLocaleString()} PTS).` });
+        }
 
         teams.push({
           id: teamId,
@@ -1319,13 +1359,86 @@ export default async function handler(req, res) {
           color,
           logoUrl: hasLogoField ? parsedLogoUrl : '',
           allowedBuys: hasAllowedBuysField ? parsedAllowedBuys : null,
+          preAddedPlayers: preList,
           purseTotal,
-          purseRemaining: purseTotal,
+          purseRemaining: Math.max(0, purseTotal - preCost),
           rtmCardsRemaining: rtmCards,
           rtmUsed: 0,
           ownerPassHash: hashAuctionSecret(ownerPasswordRaw)
         });
       }
+
+      auction.teams = teams;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 9b. Add Manual Pre-Added Player to Franchise (Not from Auction Pool)
+    if (action === 'add-team-pre-player') {
+      const teamId = sanitizeText(body.teamId || '', 64);
+      const name = sanitizeText(body.name || '', 50);
+      if (!teamId) return res.status(400).json({ error: 'Franchise ID is required.' });
+      if (!name) return res.status(400).json({ error: 'Player name is required.' });
+
+      const teams = Array.isArray(auction.teams) ? [...auction.teams] : [];
+      const players = Array.isArray(auction.players) ? auction.players : [];
+      const config = normalizeConfig(auction.config);
+      const tIdx = teams.findIndex((t) => t.id === teamId);
+      if (tIdx < 0) return res.status(404).json({ error: 'Franchise team not found.' });
+
+      const team = { ...teams[tIdx] };
+      const metrics = computeTeamMetrics(team, players, config, auction.live_state?.roundType || 'MAIN');
+      if (metrics.openSlots <= 0) {
+        return res.status(400).json({ error: `${team.name} squad is already full (${config.squadSize}/${config.squadSize}).` });
+      }
+
+      const price = Math.max(0, Math.floor(Number(body.price) || 0));
+      if (price > metrics.purseRemaining) {
+        return res.status(400).json({ error: `Cost (${price.toLocaleString()} PTS) exceeds remaining purse (${metrics.purseRemaining.toLocaleString()} PTS).` });
+      }
+
+      const preList = Array.isArray(team.preAddedPlayers) ? [...team.preAddedPlayers] : [];
+      const addedPlayer = {
+        id: 'pre_' + crypto.randomBytes(5).toString('hex'),
+        name,
+        uid: sanitizeText(body.uid || '', 32),
+        role: sanitizeText(body.role || 'Flex', 32) || 'Flex',
+        activeSkill: sanitizeText(body.activeSkill || '', 40),
+        loadout: sanitizeText(body.loadout || '', 40),
+        price
+      };
+      preList.push(addedPlayer);
+      team.preAddedPlayers = preList;
+      team.purseRemaining = Math.max(0, metrics.purseRemaining - price);
+      teams[tIdx] = team;
+
+      auction.teams = teams;
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, player: addedPlayer, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 9c. Remove Manual Pre-Added Player from Franchise (Refunds Purse)
+    if (action === 'remove-team-pre-player') {
+      const teamId = sanitizeText(body.teamId || '', 64);
+      const playerId = sanitizeText(body.playerId || '', 64);
+      if (!teamId || !playerId) {
+        return res.status(400).json({ error: 'Team ID and Player ID are required.' });
+      }
+
+      const teams = Array.isArray(auction.teams) ? [...auction.teams] : [];
+      const tIdx = teams.findIndex((t) => t.id === teamId);
+      if (tIdx < 0) return res.status(404).json({ error: 'Franchise team not found.' });
+
+      const team = { ...teams[tIdx] };
+      const preList = Array.isArray(team.preAddedPlayers) ? [...team.preAddedPlayers] : [];
+      const pIdx = preList.findIndex((p) => p && p.id === playerId);
+      if (pIdx < 0) return res.status(404).json({ error: 'Pre-added player not found on this franchise.' });
+
+      const [removed] = preList.splice(pIdx, 1);
+      const refund = Math.max(0, Math.floor(Number(removed?.price) || 0));
+      team.preAddedPlayers = preList;
+      team.purseRemaining = (Number(team.purseRemaining) || 0) + refund;
+      teams[tIdx] = team;
 
       auction.teams = teams;
       auction = await persistAuction(auction, supabaseKey);
@@ -1637,6 +1750,54 @@ export default async function handler(req, res) {
           return res.status(400).json({ error: 'Add players to the Auction Pool before starting.' });
         }
         presentNextPlayer(auction, nowMs);
+      } else if (cmd === 'SET_MANUAL_MODE') {
+        const enabled = Boolean(body.manualPresentation);
+        auction.config = { ...config, manualPresentation: enabled };
+        live.lastEventMsg = enabled
+          ? 'Manual Presentation Mode enabled — Management will present players one by one.'
+          : 'Auto Progression Mode enabled — next queued player will advance automatically after each lot.';
+        auction.live_state = live;
+      } else if (cmd === 'START_MANUAL') {
+        if (!Array.isArray(auction.teams) || auction.teams.length < 2) {
+          return res.status(400).json({ error: 'Add at least 2 franchise teams before starting the auction.' });
+        }
+        if (!Array.isArray(auction.players) || !auction.players.some((p) => p.status === 'POOL' || p.status === 'UNSOLD' || p.status === 'UNSOLD_QUEUE')) {
+          return res.status(400).json({ error: 'Add players to the Auction Pool before starting.' });
+        }
+        if (
+          live.phase === 'BIDDING' ||
+          live.phase === 'PAUSED' ||
+          live.phase === 'RTM_PENDING' ||
+          live.phase === 'RTM_COUNTER' ||
+          live.phase === 'RTM_FINAL'
+        ) {
+          return res.status(400).json({ error: 'A player lot is already active on the bidding table. Settle or hammer it before starting manually.' });
+        }
+        auction.config = { ...config, manualPresentation: true };
+        const hasMain = auction.players.some((p) => p.status === 'POOL');
+        if (!hasMain) {
+          auction.players.forEach((p) => {
+            if (p.status === 'UNSOLD') p.status = 'UNSOLD_QUEUE';
+          });
+        }
+        live.roundType = hasMain ? 'MAIN' : 'UNSOLD';
+        auction.status = hasMain ? 'LIVE' : 'UNSOLD_ROUND';
+        live.phase = 'IDLE';
+        live.currentPlayerId = null;
+        live.basePrice = 0;
+        live.currentBid = 0;
+        live.highestTeamId = null;
+        live.highestTeamName = '';
+        live.bidHistory = [];
+        live.rtmTeamId = null;
+        live.rtmTeamName = '';
+        live.rtmOriginalBidderId = null;
+        live.rtmOriginalBid = 0;
+        live.rtmCounterAllowed = false;
+        live.roundEndsAt = null;
+        live.pausedRemainingSec = 0;
+        live.lastEventMsg = 'Auction started manually by Management! Select a player to present to the Bidding Table.';
+        auction.live_state = live;
       } else if (cmd === 'PAUSE') {
         if (live.phase === 'BIDDING' && live.roundEndsAt) {
           live.pausedRemainingSec = Math.max(1, Math.ceil((new Date(live.roundEndsAt).getTime() - nowMs) / 1000));
@@ -1705,15 +1866,26 @@ export default async function handler(req, res) {
           presentNextPlayer(auction, nowMs);
         }
       } else if (cmd === 'JUMP_PLAYER') {
+        if (!Array.isArray(auction.teams) || auction.teams.length < 2) {
+          return res.status(400).json({ error: 'Add at least 2 franchise teams before presenting a player.' });
+        }
+        if (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL') {
+          return res.status(400).json({ error: 'Complete or decline the active IPL RTM decision before presenting another player.' });
+        }
         const targetPid = sanitizeText(body.playerId || '', 64);
         const players = auction.players || [];
         const target = players.find((p) => p.id === targetPid);
         if (!target) return res.status(404).json({ error: 'Player not found.' });
 
+        const isTargetUnsold =
+          target.status === 'UNSOLD' || target.status === 'UNSOLD_QUEUE' || target.status === 'UNSOLD_FINAL';
+        const hasMainLeft = players.some((p) => p.id !== target.id && p.status === 'POOL');
+        const roundType = isTargetUnsold && !hasMainLeft ? 'UNSOLD' : 'MAIN';
+
         // Return current ON_BLOCK player back to POOL if unbid
         if (live.currentPlayerId && (live.phase === 'BIDDING' || live.phase === 'PAUSED')) {
           const curP = players.find((p) => p.id === live.currentPlayerId);
-          if (curP && curP.status === 'ON_BLOCK') {
+          if (curP && curP.id !== target.id && curP.status === 'ON_BLOCK') {
             curP.status = live.roundType === 'UNSOLD' ? 'UNSOLD_QUEUE' : 'POOL';
           }
         }
@@ -1734,9 +1906,9 @@ export default async function handler(req, res) {
         target.soldToTeamName = '';
         target.soldPrice = 0;
         target.viaRtm = false;
-        const roundType = live.roundType === 'UNSOLD' ? 'UNSOLD' : 'MAIN';
         const base = getEffectivePlayerBasePrice(target, config);
 
+        live.roundType = roundType;
         live.phase = 'BIDDING';
         live.currentPlayerId = target.id;
         live.basePrice = base;
@@ -1750,7 +1922,8 @@ export default async function handler(req, res) {
         live.rtmOriginalBid = 0;
         live.rtmCounterAllowed = false;
         live.roundEndsAt = new Date(nowMs + config.lotDurationSec * 1000).toISOString();
-        live.lastEventMsg = `Management brought ${target.name} directly to the Bidding Table (${base.toLocaleString()} PTS).`;
+        live.pausedRemainingSec = 0;
+        live.lastEventMsg = `Management presented ${target.name} directly to the Bidding Table (${base.toLocaleString()} PTS).`;
         auction.status = roundType === 'UNSOLD' ? 'UNSOLD_ROUND' : 'LIVE';
         auction.live_state = live;
       } else if (cmd === 'REBUILD_UNSOLD') {
@@ -1764,18 +1937,52 @@ export default async function handler(req, res) {
         if (requeued === 0) return res.status(400).json({ error: 'No unsold players to re-enter.' });
         live.roundType = 'UNSOLD';
         auction.status = 'UNSOLD_ROUND';
-        presentNextPlayer(auction, nowMs);
+        if (config.manualPresentation) {
+          live.phase = 'IDLE';
+          live.currentPlayerId = null;
+          live.basePrice = 0;
+          live.currentBid = 0;
+          live.highestTeamId = null;
+          live.highestTeamName = '';
+          live.bidHistory = [];
+          live.roundEndsAt = null;
+          live.pausedRemainingSec = 0;
+          live.lastEventMsg = 'Unsold Pool reopened! Select an unsold player to present manually.';
+          auction.live_state = live;
+        } else {
+          presentNextPlayer(auction, nowMs);
+        }
       } else if (cmd === 'COMPLETE') {
+        if (live.currentPlayerId) {
+          const curP = (auction.players || []).find((p) => p.id === live.currentPlayerId);
+          if (curP && curP.status === 'ON_BLOCK') {
+            curP.status = live.roundType === 'UNSOLD' ? 'UNSOLD_QUEUE' : 'POOL';
+          }
+        }
         live.phase = 'COMPLETED';
         live.currentPlayerId = null;
+        live.basePrice = 0;
+        live.currentBid = 0;
+        live.highestTeamId = null;
+        live.highestTeamName = '';
+        live.bidHistory = [];
+        live.rtmTeamId = null;
+        live.rtmTeamName = '';
+        live.rtmOriginalBidderId = null;
+        live.rtmOriginalBid = 0;
+        live.rtmCounterAllowed = false;
         live.roundEndsAt = null;
-        live.lastEventMsg = 'Auction closed by Management.';
+        live.pausedRemainingSec = 0;
+        live.lastEventMsg = 'Auction completed by Management. Review finalized franchise rosters below!';
         auction.status = 'COMPLETED';
         auction.live_state = live;
       } else if (cmd === 'RESET_AUCTION') {
         (auction.teams || []).forEach((t) => {
+          const preCost = Array.isArray(t.preAddedPlayers)
+            ? t.preAddedPlayers.reduce((sum, p) => sum + Math.max(0, Math.floor(Number(p?.price) || 0)), 0)
+            : 0;
           t.purseTotal = config.purseCap;
-          t.purseRemaining = config.purseCap;
+          t.purseRemaining = Math.max(0, config.purseCap - preCost);
           t.rtmCardsRemaining = config.maxRtmCards;
           t.rtmUsed = 0;
         });

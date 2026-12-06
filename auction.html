@@ -70,7 +70,7 @@
         <div class="auc-aud-nav" id="auc-aud-nav">
           <button type="button" class="auc-aud-nav-btn active" data-aud-jump="aud-sec-stage">Live Floor</button>
           <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-teams">Franchises</button>
-          <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-pool">Player Pool</button>
+          <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-pool">Results Ledger</button>
           <button type="button" class="auc-aud-nav-btn" data-aud-jump="aud-sec-chat">Chat &amp; Rules</button>
         </div>
       </nav>
@@ -120,6 +120,7 @@
                       </div>
                       <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
                       <p id="auc-idle-sub">Organizers have not presented the next player yet.</p>
+                      <div class="auc-completed-rosters" id="auc-completed-rosters" style="display:none;"></div>
                     </div>
 
                     <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
@@ -226,16 +227,6 @@
           <div class="auc-aud-floor-extras" id="auc-aud-floor-extras">
             <div class="auc-panel auc-aud-mini-card">
               <div class="auc-panel-head">
-                <h3>Up Next on Deck</h3>
-                <span class="auc-pill-muted">NEXT QUEUE</span>
-              </div>
-              <div class="auc-aud-mini-list" id="auc-aud-up-next">
-                <div class="auc-muted-empty">Waiting for player queue...</div>
-              </div>
-            </div>
-
-            <div class="auc-panel auc-aud-mini-card">
-              <div class="auc-panel-head">
                 <h3>Recent Hammer Results</h3>
                 <span class="auc-pill-muted">LATEST SALES</span>
               </div>
@@ -311,15 +302,14 @@
       <section class="auc-section" id="aud-sec-pool">
         <div class="auc-section-head">
           <div>
-            <h2>Auction Pool &amp; Transaction Ledger</h2>
-            <p>Upcoming players, sold acquisitions, and automatic Unsold Pool re-entry list.</p>
+            <h2>Auction Results &amp; Transaction Ledger</h2>
+            <p>Live sold acquisitions, retained players, and automatic Unsold Pool list.</p>
           </div>
           <div class="auc-pool-toolbar">
-            <input type="search" class="auc-input auc-pool-search" id="auc-pool-search" placeholder="Search player, UID, role, skill, loadout, or team..." aria-label="Search auction pool">
+            <input type="search" class="auc-input auc-pool-search" id="auc-pool-search" placeholder="Search sold/unsold player, UID, role, skill, loadout, or team..." aria-label="Search auction results">
             <div class="auc-pool-tabs" id="auc-pool-tabs">
-              <button type="button" class="auc-tab-btn active" data-pool-tab="QUEUE">Upcoming Queue (<span id="cnt-queue">0</span>)</button>
+              <button type="button" class="auc-tab-btn active" data-pool-tab="SOLD">Sold &amp; Retained (<span id="cnt-sold">0</span>)</button>
               <button type="button" class="auc-tab-btn" data-pool-tab="UNSOLD">Unsold List (<span id="cnt-unsold">0</span>)</button>
-              <button type="button" class="auc-tab-btn" data-pool-tab="SOLD">Sold &amp; Retained (<span id="cnt-sold">0</span>)</button>
             </div>
           </div>
         </div>
