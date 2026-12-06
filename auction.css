@@ -1163,7 +1163,7 @@ input[type="file"].auc-input::file-selector-button {
 
 .auc-rtm-stepper {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   margin: 8px 0 10px;
 }
@@ -4304,6 +4304,7 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
     padding: 4px 5px;
     font-size: 9.5px;
   }
+  #input-rtm-offer-amt,
   #input-rtm-counter-amt {
     max-width: none !important;
     flex: 1 1 120px;

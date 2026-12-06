@@ -1290,8 +1290,8 @@
       const myRtmTurn =
         (PORTAL_MODE === 'management' && role === 'management') ||
         (PORTAL_MODE === 'owner' && role === 'owner' && (
-          (phase === 'RTM_COUNTER' && cid === live.highestTeamId) ||
-          ((phase === 'RTM_PENDING' || phase === 'RTM_FINAL') && cid === live.rtmTeamId)
+          (phase === 'RTM_PENDING' && cid === live.rtmTeamId) ||
+          ((phase === 'RTM_FINAL' || phase === 'RTM_COUNTER') && cid === live.highestTeamId)
         ));
       if (myRtmTurn) {
         document.getElementById('auc-rtm-banner')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1638,10 +1638,17 @@
 
       setElText('auc-cur-base', fmtPts(live.basePrice));
       setElText('auc-cur-bid', fmtPts(live.currentBid));
-      setElText('auc-cur-bid-label', live.highestTeamId ? 'CURRENT HIGHEST BID' : 'OPENING BASE PRICE');
-      setElText('auc-cur-leader', live.highestTeamId
-        ? `Leading: ${live.highestTeamName}`
-        : 'Waiting for opening bid');
+      let bidLabel = live.highestTeamId ? 'CURRENT HIGHEST BID' : 'OPENING BASE PRICE';
+      let leaderLabel = live.highestTeamId ? `Leading: ${live.highestTeamName}` : 'Waiting for opening bid';
+      if (live.phase === 'RTM_PENDING') {
+        bidLabel = 'WINNING BID (RTM ACTIVE)';
+        leaderLabel = `Buyer: ${live.highestTeamName} • ${live.rtmTeamName} RTM`;
+      } else if (live.phase === 'RTM_FINAL' || live.phase === 'RTM_COUNTER') {
+        bidLabel = 'RTM CUSTOM OFFER';
+        leaderLabel = `RTM Offer by ${live.rtmTeamName} • ${live.highestTeamName} YES / NO`;
+      }
+      setElText('auc-cur-bid-label', bidLabel);
+      setElText('auc-cur-leader', leaderLabel);
       const leaderLogoEl = document.getElementById('auc-cur-leader-logo');
       const leaderDotEl = document.getElementById('auc-cur-leader-dot');
       if (leaderLogoEl && leaderDotEl) {
@@ -1725,8 +1732,8 @@
         <div class="auc-rule-row"><span>Base Price (Main &amp; Unsold)</span><strong>${fmtPts(cfg.stdBasePrice)}</strong></div>
         <div class="auc-rule-row"><span>Mandatory Reserve / Slot</span><strong>${fmtPts(cfg.reservePerSlot)}</strong></div>
         <div class="auc-rule-row"><span>Max Retentions / RTM</span><strong>${Number(cfg.maxRetentions)} Retain / ${Number(cfg.maxRtmCards)} RTM</strong></div>
-        <div class="auc-rule-row"><span>IPL RTM Rule</span><strong>Match → 1 Final Raise → Match/Pass</strong></div>
-        <div class="auc-rule-row"><span>Custom Bid</span><strong>RTM Counter-Raise Only</strong></div>
+        <div class="auc-rule-row"><span>RTM Rule</span><strong>RTM Team Custom Offer → Buyer YES / NO</strong></div>
+        <div class="auc-rule-row"><span>Custom Bid</span><strong>RTM Custom Offer Only</strong></div>
         <div class="auc-rule-row"><span>Bid Slabs</span><strong>${slabsStr}</strong></div>
       `;
     }
@@ -1768,17 +1775,17 @@
     const isBidderOwner = PORTAL_MODE === 'owner' && role === 'owner' && claimedTeamId === live.highestTeamId;
     const isMyTurn =
       isMgmt ||
-      (isRtmOwner && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_FINAL')) ||
-      (isBidderOwner && live.phase === 'RTM_COUNTER');
+      (isRtmOwner && live.phase === 'RTM_PENDING') ||
+      (isBidderOwner && (live.phase === 'RTM_FINAL' || live.phase === 'RTM_COUNTER'));
 
     banner.classList.toggle('is-my-turn', Boolean(isMyTurn));
     if (pill) {
-      pill.textContent = isMyTurn ? 'ACTION REQUIRED • IPL RTM' : 'IPL RIGHT TO MATCH (RTM)';
+      pill.textContent = isMyTurn ? 'ACTION REQUIRED • RTM' : 'RIGHT TO MATCH (RTM)';
     }
 
-    const stepIdx = live.phase === 'RTM_PENDING' ? 1 : live.phase === 'RTM_COUNTER' ? 2 : 3;
+    const stepIdx = live.phase === 'RTM_PENDING' ? 1 : 2;
     if (stepper) {
-      const steps = ['1. RTM Call', '2. 1 Final Raise', '3. Final Match'];
+      const steps = ['1. RTM Card & Custom Price', '2. Buyer YES / NO'];
       stepper.innerHTML = steps
         .map((label, idx) => {
           const n = idx + 1;
@@ -1798,7 +1805,7 @@
           <strong>${fmtPts(origBid)}</strong>
         </div>
         <div class="auc-rtm-meta-chip">
-          <span>Current / Final Bid</span>
+          <span>${live.phase === 'RTM_PENDING' ? 'Winning Bid' : 'RTM Custom Price'}</span>
           <strong>${fmtPts(curBid)}${escapeHtml(bidDeltaStr)}</strong>
         </div>
         <div class="auc-rtm-meta-chip">
@@ -1806,8 +1813,8 @@
           <strong>${escapeHtml(live.rtmTeamName || 'Previous Team')} • Max ${fmtPts(rtmTeam?.maxPermittedBid ?? 0)}</strong>
         </div>
         <div class="auc-rtm-meta-chip">
-          <span>Highest Bidder</span>
-          <strong>${escapeHtml(live.highestTeamName || 'Bidder')} • Max ${fmtPts(bidderTeam?.maxPermittedBid ?? 0)}</strong>
+          <span>Winning Buyer</span>
+          <strong>${escapeHtml(live.highestTeamName || 'Buyer')} • Max ${fmtPts(bidderTeam?.maxPermittedBid ?? 0)}</strong>
         </div>
       `;
     }
@@ -1825,74 +1832,54 @@
     ].join('|');
 
     if (live.phase === 'RTM_PENDING') {
-      if (headline) headline.textContent = `${live.rtmTeamName} RTM Decision (${fmtPts(curBid)})`;
+      if (headline) headline.textContent = `${live.rtmTeamName} — RTM Card & Custom Amount (${fmtPts(curBid)})`;
       if (desc) {
-        desc.textContent = `Official IPL 2025 RTM Rule: ${live.rtmTeamName} can exercise an RTM Card to match ${live.highestTeamName}'s bid of ${fmtPts(curBid)}. If exercised, ${live.highestTeamName} gets ONE chance to raise once.`;
+        desc.textContent = `${live.highestTeamName} won open bidding at ${fmtPts(curBid)}. ${live.rtmTeamName} can apply its RTM Card with a custom price (>= ${fmtPts(curBid)}), then ONLY ${live.highestTeamName} chooses YES (keep player) or NO (${live.rtmTeamName} signs player via RTM).`;
       }
-      if (controlsSig !== lastRtmControlsSig) {
+      if (controlsSig !== lastRtmControlsSig && document.activeElement?.id !== 'input-rtm-offer-amt') {
         lastRtmControlsSig = controlsSig;
         if (isMgmt || isRtmOwner) {
-          const mgmtTag = isMgmt
-            ? `<div class="auc-rtm-acting-tag">ADMIN OVERRIDE • Acting for <strong>${escapeHtml(live.rtmTeamName)}</strong> (On Owner Portal, only ${escapeHtml(live.rtmTeamName)} sees these buttons)</div>`
-            : '';
-          controls.innerHTML = `
-            ${mgmtTag}
-            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="MATCH">YES — Exercise RTM Card (${fmtPts(curBid)})</button>
-            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">NO — Decline RTM (Keep Card)</button>
-          `;
-        } else {
-          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} Owner / Management decision...</span>`;
-        }
-      }
-    } else if (live.phase === 'RTM_COUNTER') {
-      if (headline) headline.textContent = `${live.highestTeamName} ONE Final Counter-Raise`;
-      if (desc) {
-        desc.textContent = `${live.rtmTeamName} exercised RTM! ${live.highestTeamName} gets ONE final chance to name any higher price (above ${fmtPts(curBid)}) or Pass so ${live.rtmTeamName} wins at ${fmtPts(curBid)}.`;
-      }
-      if (controlsSig !== lastRtmControlsSig && document.activeElement?.id !== 'input-rtm-counter-amt') {
-        lastRtmControlsSig = controlsSig;
-        if (isMgmt || isBidderOwner) {
-          const maxPermitted = Math.max(curBid, Number(bidderTeam?.maxPermittedBid || 0));
-          const defaultRaise = Math.min(maxPermitted, curBid + Math.max(100, Number(live.nextBidIncrement) || 500));
+          const maxPermitted = Math.max(curBid, Number(rtmTeam?.maxPermittedBid || 0));
+          const defaultOffer = Math.min(maxPermitted, curBid + Math.max(100, Number(live.nextBidIncrement) || 500));
           const chips = [500, 1000, 2500, 5000]
             .map((step) => {
               const nextAmt = curBid + step;
               const disabled = nextAmt > maxPermitted ? ' disabled' : '';
-              return `<button type="button" class="auc-rtm-quick-chip" data-auc-action="rtm-counter-quick" data-raise="${step}"${disabled}>+${step.toLocaleString()}</button>`;
+              return `<button type="button" class="auc-rtm-quick-chip" data-auc-action="rtm-offer-quick" data-raise="${step}"${disabled}>+${step.toLocaleString()}</button>`;
             })
             .join('');
           const mgmtTag = isMgmt
-            ? `<div class="auc-rtm-acting-tag is-bidder">ADMIN OVERRIDE • Acting for Winning Bidder <strong>${escapeHtml(live.highestTeamName)}</strong> (On Owner Portal, ONLY ${escapeHtml(live.highestTeamName)} can enter a custom amount — ${escapeHtml(live.rtmTeamName)} waits)</div>`
+            ? `<div class="auc-rtm-acting-tag">ADMIN OVERRIDE • Acting for <strong>${escapeHtml(live.rtmTeamName)}</strong> (On Owner Portal, only ${escapeHtml(live.rtmTeamName)} sees these RTM Card controls)</div>`
             : '';
           controls.innerHTML = `
             ${mgmtTag}
             <div class="auc-rtm-quick-chips">${chips}</div>
-            <input type="number" class="auc-input" id="input-rtm-counter-amt" style="max-width:170px;" value="${defaultRaise}" min="${curBid + 1}" max="${maxPermitted}" step="100">
-            <button type="button" class="auc-btn-primary" data-auc-action="rtm-counter-submit">Submit ${escapeHtml(live.highestTeamName)} Final Raise</button>
-            <button type="button" class="auc-btn-outline" data-auc-action="rtm-counter-pass">Pass — Let ${escapeHtml(live.rtmTeamName)} Match (${fmtPts(curBid)})</button>
+            <input type="number" class="auc-input" id="input-rtm-offer-amt" style="max-width:170px;" value="${defaultOffer}" min="${curBid}" max="${maxPermitted}" step="100">
+            <button type="button" class="auc-btn-gold" data-auc-action="rtm-offer-submit">Use RTM Card &amp; Send Price to ${escapeHtml(live.highestTeamName)}</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">Decline RTM — Keep Card (${escapeHtml(live.highestTeamName)} keeps at ${fmtPts(curBid)})</button>
           `;
         } else {
-          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.highestTeamName)} (Winning Bidder) to enter ONE custom final raise or Pass...</span>`;
+          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} to apply RTM Card with a custom amount or Decline...</span>`;
         }
       }
-    } else if (live.phase === 'RTM_FINAL') {
-      if (headline) headline.textContent = `${live.rtmTeamName} Final RTM Decision (${fmtPts(curBid)})`;
+    } else if (live.phase === 'RTM_FINAL' || live.phase === 'RTM_COUNTER') {
+      if (headline) headline.textContent = `${live.highestTeamName} — YES or NO (${fmtPts(curBid)})`;
       if (desc) {
-        desc.textContent = `${live.highestTeamName} raised the final price to ${fmtPts(curBid)}. ${live.rtmTeamName} must accept to sign via RTM (uses 1 Card) or decline (keeps RTM Card, ${live.highestTeamName} wins at ${fmtPts(curBid)}).`;
+        desc.textContent = `${live.rtmTeamName} used its RTM Card with ${fmtPts(curBid)}! Only ${live.highestTeamName} (buyer) chooses: YES = Keep player at ${fmtPts(curBid)} (RTM card preserved), or NO = Player goes to ${live.rtmTeamName} at ${fmtPts(curBid)} (uses 1 RTM Card).`;
       }
       if (controlsSig !== lastRtmControlsSig) {
         lastRtmControlsSig = controlsSig;
-        if (isMgmt || isRtmOwner) {
+        if (isMgmt || isBidderOwner) {
           const mgmtTag = isMgmt
-            ? `<div class="auc-rtm-acting-tag">ADMIN OVERRIDE • Final YES/NO for <strong>${escapeHtml(live.rtmTeamName)}</strong> (On Owner Portal, only ${escapeHtml(live.rtmTeamName)} sees YES / NO)</div>`
+            ? `<div class="auc-rtm-acting-tag is-bidder">ADMIN OVERRIDE • Acting for Buyer <strong>${escapeHtml(live.highestTeamName)}</strong> (On Owner Portal, ONLY ${escapeHtml(live.highestTeamName)} sees YES / NO — ${escapeHtml(live.rtmTeamName)} waits)</div>`
             : '';
           controls.innerHTML = `
             ${mgmtTag}
-            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="ACCEPT">YES — Buy via RTM (${fmtPts(curBid)})</button>
-            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="DECLINE">NO — Decline (Sell to ${escapeHtml(live.highestTeamName)} • Keep Card)</button>
+            <button type="button" class="auc-btn-gold" data-auc-action="rtm-decision" data-decision="YES">YES — Keep Player for ${escapeHtml(live.highestTeamName)} (${fmtPts(curBid)})</button>
+            <button type="button" class="auc-btn-outline" data-auc-action="rtm-decision" data-decision="NO">NO — Sell to ${escapeHtml(live.rtmTeamName)} via RTM (${fmtPts(curBid)})</button>
           `;
         } else {
-          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.rtmTeamName)} final Accept/Decline...</span>`;
+          controls.innerHTML = `<span class="auc-pill-muted">Waiting for ${escapeHtml(live.highestTeamName)} (Buyer) to choose YES or NO at ${fmtPts(curBid)}...</span>`;
         }
       }
     }
@@ -1916,7 +1903,7 @@
     if (!activeTeam) {
       if (!live || live.phase !== 'BIDDING' || !currentAuction?.currentPlayer) {
         if (live && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL')) {
-          return 'IPL RTM in progress — waiting for franchise decision...';
+          return 'RTM decision in progress — waiting for franchise response...';
         }
         return live?.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
       }
@@ -1930,11 +1917,11 @@
     }
     if (live && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL')) {
       const myRtmTurn =
-        (activeTeam.id === live.rtmTeamId && (live.phase === 'RTM_PENDING' || live.phase === 'RTM_FINAL')) ||
-        (activeTeam.id === live.highestTeamId && live.phase === 'RTM_COUNTER');
+        (activeTeam.id === live.rtmTeamId && live.phase === 'RTM_PENDING') ||
+        (activeTeam.id === live.highestTeamId && (live.phase === 'RTM_FINAL' || live.phase === 'RTM_COUNTER'));
       return myRtmTurn
-        ? 'YOUR TURN — Respond to the IPL RTM prompt above!'
-        : 'IPL RTM in progress — waiting for franchise decision...';
+        ? 'YOUR TURN — Respond to the RTM prompt above!'
+        : 'RTM decision in progress — waiting for franchise response...';
     }
     if (!live || live.phase !== 'BIDDING' || !currentAuction?.currentPlayer) {
       return live?.phase === 'PAUSED' ? 'Auction is paused.' : 'Waiting for active bidding lot.';
@@ -3559,15 +3546,15 @@
       if (!btn || btn.disabled || !currentAuction) return;
       const act = btn.getAttribute('data-auc-action');
 
-      if (act === 'rtm-counter-quick') {
+      if (act === 'rtm-offer-quick') {
         const live = currentAuction.liveState || {};
         const teams = currentAuction.teams || [];
-        const bidderTeam = teams.find((t) => t.id === live.highestTeamId) || null;
+        const rtmTeam = teams.find((t) => t.id === live.rtmTeamId) || null;
         const curBid = Number(live.currentBid || 0);
-        const maxPermitted = Math.max(curBid, Number(bidderTeam?.maxPermittedBid || 0));
+        const maxPermitted = Math.max(curBid, Number(rtmTeam?.maxPermittedBid || 0));
         const raise = Number(btn.getAttribute('data-raise')) || 500;
         const targetAmt = Math.min(maxPermitted, curBid + raise);
-        const inp = document.getElementById('input-rtm-counter-amt');
+        const inp = document.getElementById('input-rtm-offer-amt');
         if (inp) {
           inp.value = String(targetAmt);
           inp.focus({ preventScroll: true });
@@ -3577,24 +3564,19 @@
 
       btn.disabled = true;
       try {
-        if (act === 'rtm-decision') {
+        if (act === 'rtm-offer-submit') {
+          const customAmount = document.getElementById('input-rtm-offer-amt')?.value;
+          await apiPostAuction({
+            action: 'rtm-decision',
+            auctionId: currentAuction.id,
+            decision: 'EXERCISE',
+            customAmount
+          });
+        } else if (act === 'rtm-decision') {
           await apiPostAuction({
             action: 'rtm-decision',
             auctionId: currentAuction.id,
             decision: btn.getAttribute('data-decision')
-          });
-        } else if (act === 'rtm-counter-submit') {
-          const counterAmount = document.getElementById('input-rtm-counter-amt')?.value;
-          await apiPostAuction({
-            action: 'rtm-counter-bid',
-            auctionId: currentAuction.id,
-            counterAmount
-          });
-        } else if (act === 'rtm-counter-pass') {
-          await apiPostAuction({
-            action: 'rtm-counter-bid',
-            auctionId: currentAuction.id,
-            pass: true
           });
         }
         renderAll();

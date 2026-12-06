@@ -526,7 +526,7 @@ export function settleCurrentLot(auction, nowMs = Date.now()) {
     return markCurrentPlayerUnsold(auction, nowMs);
   }
 
-  // Check IPL 2025 RTM eligibility (released player whose previous franchise has RTM Card, slot, and budget)
+  // Check RTM eligibility (released player whose previous franchise has RTM Card, slot, and budget)
   const prevTeamId = currentPlayer.previousTeamId;
   if (prevTeamId && prevTeamId !== live.highestTeamId) {
     const prevTeam = teams.find((t) => t.id === prevTeamId);
@@ -541,7 +541,7 @@ export function settleCurrentLot(auction, nowMs = Date.now()) {
         live.rtmCounterAllowed = true;
         live.roundEndsAt = null;
         live.pausedRemainingSec = 0;
-        live.lastEventMsg = `IPL RTM TRIGGERED: ${prevTeam.name} may exercise RTM (${metrics.rtmCardsRemaining} card left) to match ${live.highestTeamName}'s ${Number(live.currentBid).toLocaleString()} PTS bid for ${currentPlayer.name}.`;
+        live.lastEventMsg = `RTM TRIGGERED: ${prevTeam.name} (${metrics.rtmCardsRemaining} RTM card left) may use RTM and enter a custom amount (>= ${Number(live.currentBid).toLocaleString()} PTS) on ${currentPlayer.name}, or Decline so ${live.highestTeamName} keeps him.`;
         auction.live_state = live;
         return auction;
       }
@@ -597,7 +597,7 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount =
     return {
       ok: false,
       status: 400,
-      error: 'Custom bid is only allowed during the IPL RTM Final Counter-Raise phase. Normal bidding follows fixed bid slab increments.'
+      error: 'Custom bid is only allowed when exercising an RTM Card. Normal bidding follows fixed bid slab increments.'
     };
   }
 

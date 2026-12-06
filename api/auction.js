@@ -739,127 +739,142 @@ export default async function handler(req, res) {
       });
     }
 
-    // 6. IPL-Style RTM Decision (Previous Team Owner OR Management)
+    // 6. 2-Step RTM Decision:
+    //    Step 1 (RTM_PENDING): ONLY RTM Franchise (or Management) uses RTM card with custom amount >= currentBid OR Declines
+    //    Step 2 (RTM_FINAL): ONLY Winning Buyer (or Management) chooses YES (keep player at custom amount) or NO (RTM franchise wins player)
     if (action === 'rtm-decision') {
       const live = auction.live_state || createDefaultLiveState();
-      if (live.phase !== 'RTM_PENDING' && live.phase !== 'RTM_FINAL') {
+      if (live.phase !== 'RTM_PENDING' && live.phase !== 'RTM_FINAL' && live.phase !== 'RTM_COUNTER') {
         return res.status(400).json({ error: 'No active RTM prompt right now.' });
       }
 
-      const isAllowed = ctx.role === 'management' || (ctx.role === 'owner' && ctx.claimedTeamId === live.rtmTeamId);
-      if (!isAllowed) {
-        return res.status(403).json({ error: `Only ${live.rtmTeamName || 'the RTM franchise'} owner or Management can respond to this RTM prompt.` });
+      const config = normalizeConfig(auction.config);
+      const teams = auction.teams || [];
+      const players = auction.players || [];
+      const rtmTeam = teams.find((t) => t.id === live.rtmTeamId);
+      const rtmMetrics = rtmTeam ? computeTeamMetrics(rtmTeam, players, config, live.roundType) : null;
+      const bidderTeam = teams.find((t) => t.id === live.highestTeamId);
+      const bidderMetrics = bidderTeam ? computeTeamMetrics(bidderTeam, players, config, live.roundType) : null;
+      const decision = String(body.decision || '').toUpperCase();
+
+      if (live.phase === 'RTM_PENDING') {
+        const isAllowed = ctx.role === 'management' || (ctx.role === 'owner' && ctx.claimedTeamId === live.rtmTeamId);
+        if (!isAllowed) {
+          return res.status(403).json({
+            error: `Only ${live.rtmTeamName || 'the RTM franchise'} owner or Management can use or decline RTM.`
+          });
+        }
+
+        if (decision === 'DECLINE') {
+          finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, Date.now());
+          auction = await persistAuction(auction, supabaseKey);
+          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+        }
+
+        if (decision === 'EXERCISE' || decision === 'MATCH' || decision === 'OFFER') {
+          if (!rtmTeam || !rtmMetrics || rtmMetrics.rtmCardsRemaining <= 0 || rtmMetrics.openSlots <= 0 || rtmMetrics.purseRemaining <= 0) {
+            return res.status(400).json({ error: 'RTM team no longer has an eligible RTM Card, open slot, or purse to exercise RTM.' });
+          }
+
+          const prevBid = Number(live.currentBid);
+          const hasCustom =
+            body.customAmount !== undefined || body.counterAmount !== undefined || body.amount !== undefined;
+          let offerAmount = prevBid;
+          if (hasCustom) {
+            const rawVal =
+              body.customAmount !== undefined
+                ? body.customAmount
+                : body.counterAmount !== undefined
+                  ? body.counterAmount
+                  : body.amount;
+            if (rawVal === '' || rawVal === null) {
+              return res.status(400).json({ error: 'Enter a valid RTM custom amount.' });
+            }
+            offerAmount = Math.floor(Number(rawVal));
+            if (!Number.isFinite(offerAmount)) {
+              return res.status(400).json({ error: 'Enter a valid RTM custom amount.' });
+            }
+          }
+
+          if (offerAmount < prevBid) {
+            return res.status(400).json({
+              error: `RTM custom amount must be at least ${prevBid.toLocaleString()} PTS.`
+            });
+          }
+          if (offerAmount > rtmMetrics.maxPermittedBid) {
+            return res.status(400).json({
+              error: `RTM custom amount exceeds ${live.rtmTeamName}'s max permitted bid (${rtmMetrics.maxPermittedBid.toLocaleString()} PTS).`
+            });
+          }
+
+          live.currentBid = offerAmount;
+          live.bidHistory = [
+            {
+              teamId: rtmTeam.id,
+              teamName: rtmTeam.name,
+              teamTag: rtmTeam.tag || rtmTeam.name.slice(0, 4).toUpperCase(),
+              teamColor: rtmTeam.color || '#f59e0b',
+              amount: offerAmount,
+              note: 'RTM OFFER',
+              at: new Date().toISOString()
+            },
+            ...(Array.isArray(live.bidHistory) ? live.bidHistory.slice(0, 29) : [])
+          ];
+
+          if (!bidderMetrics || bidderMetrics.openSlots <= 0 || bidderMetrics.maxPermittedBid < offerAmount) {
+            finalizePlayerSale(auction, live.rtmTeamId, offerAmount, true, Date.now());
+            auction = await persistAuction(auction, supabaseKey);
+            return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+          }
+
+          const currentPlayer = players.find((p) => p.id === live.currentPlayerId);
+          live.phase = 'RTM_FINAL';
+          live.lastEventMsg = `${live.rtmTeamName} used RTM with ${offerAmount.toLocaleString()} PTS on ${currentPlayer?.name || 'player'}! Waiting for ${live.highestTeamName} to choose YES (keep at ${offerAmount.toLocaleString()} PTS) or NO (${live.rtmTeamName} gets player via RTM).`;
+          auction.live_state = live;
+          auction = await persistAuction(auction, supabaseKey);
+          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+        }
+
+        return res.status(400).json({ error: 'Invalid RTM decision.' });
       }
 
-      const decision = String(body.decision || '').toUpperCase();
-      if (decision === 'DECLINE') {
+      // Step 2: RTM_FINAL (or legacy RTM_COUNTER) -> ONLY Winning Buyer (live.highestTeamId) OR Management answers YES / NO
+      const isAllowedBuyer =
+        ctx.role === 'management' || (ctx.role === 'owner' && ctx.claimedTeamId === live.highestTeamId);
+      if (!isAllowedBuyer) {
+        return res.status(403).json({
+          error: `Only ${live.highestTeamName || 'the winning bidder'} owner or Management can respond YES or NO to this RTM offer.`
+        });
+      }
+
+      if (decision === 'YES' || decision === 'KEEP' || decision === 'ACCEPT') {
+        if (!bidderMetrics || bidderMetrics.openSlots <= 0 || bidderMetrics.maxPermittedBid < Number(live.currentBid)) {
+          return res.status(400).json({
+            error: `${live.highestTeamName || 'Winning bidder'} lacks sufficient max permitted bid or open slot to keep this player at ${Number(live.currentBid).toLocaleString()} PTS.`
+          });
+        }
         finalizePlayerSale(auction, live.highestTeamId, live.currentBid, false, Date.now());
         auction = await persistAuction(auction, supabaseKey);
         return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
       }
 
-      const config = normalizeConfig(auction.config);
-      const rtmTeam = (auction.teams || []).find((t) => t.id === live.rtmTeamId);
-      const metrics = rtmTeam ? computeTeamMetrics(rtmTeam, auction.players, config, live.roundType) : null;
-
-      if (live.phase === 'RTM_PENDING' && (decision === 'MATCH' || decision === 'EXERCISE')) {
-        if (!metrics || metrics.rtmCardsRemaining <= 0 || metrics.openSlots <= 0 || metrics.maxPermittedBid < Number(live.currentBid)) {
-          return res.status(400).json({ error: 'RTM team no longer has an eligible RTM Card, open slot, or permitted budget to match.' });
-        }
-        const bidderTeam = (auction.teams || []).find((t) => t.id === live.highestTeamId);
-        const bidderMetrics = bidderTeam ? computeTeamMetrics(bidderTeam, auction.players, config, live.roundType) : null;
-        const canBidderRaise = Boolean(bidderMetrics && bidderMetrics.maxPermittedBid > Number(live.currentBid));
-
-        if (live.rtmCounterAllowed && canBidderRaise) {
-          live.phase = 'RTM_COUNTER';
-          const currentPlayer = (auction.players || []).find((p) => p.id === live.currentPlayerId);
-          live.lastEventMsg = `IPL RTM EXERCISED by ${live.rtmTeamName}! ${live.highestTeamName} gets ONE final chance to raise above ${Number(live.currentBid).toLocaleString()} PTS for ${currentPlayer?.name || 'player'} (or Pass).`;
-          auction.live_state = live;
-          auction = await persistAuction(auction, supabaseKey);
-          return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      if (decision === 'NO' || decision === 'DECLINE' || decision === 'PASS') {
+        if (!rtmMetrics || rtmMetrics.rtmCardsRemaining <= 0 || rtmMetrics.openSlots <= 0 || rtmMetrics.maxPermittedBid < Number(live.currentBid)) {
+          return res.status(400).json({ error: 'RTM team lacks sufficient max permitted bid, slot, or RTM Card.' });
         }
         finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
         auction = await persistAuction(auction, supabaseKey);
         return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
       }
 
-      if (live.phase === 'RTM_FINAL' && (decision === 'ACCEPT' || decision === 'MATCH')) {
-        if (!metrics || metrics.rtmCardsRemaining <= 0 || metrics.openSlots <= 0 || metrics.maxPermittedBid < Number(live.currentBid)) {
-          return res.status(400).json({ error: 'RTM team lacks sufficient max permitted bid, slot, or RTM Card to match the raised price.' });
-        }
-        finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
-        auction = await persistAuction(auction, supabaseKey);
-        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
-      }
-
-      return res.status(400).json({ error: 'Invalid RTM decision.' });
+      return res.status(400).json({ error: 'Invalid RTM buyer decision. Use YES or NO.' });
     }
 
-    // 7. Highest Bidder One Final Counter-Raise during RTM_COUNTER
+    // 7. Deprecated legacy RTM counter-bid endpoint
     if (action === 'rtm-counter-bid') {
-      const live = auction.live_state || createDefaultLiveState();
-      if (live.phase !== 'RTM_COUNTER') {
-        return res.status(400).json({ error: 'RTM counter-bid is not currently open.' });
-      }
-
-      const isAllowed =
-        ctx.role === 'management' || (ctx.role === 'owner' && ctx.claimedTeamId === live.highestTeamId);
-      if (!isAllowed) {
-        return res.status(403).json({ error: `Only ${live.highestTeamName} or Management can submit the final counter-bid.` });
-      }
-
-      if (body.pass) {
-        // Original highest bidder passes on raising -> RTM franchise wins immediately at currentBid
-        finalizePlayerSale(auction, live.rtmTeamId, live.currentBid, true, Date.now());
-        auction = await persistAuction(auction, supabaseKey);
-        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
-      }
-
-      const prevBid = Number(live.currentBid);
-      const counterAmount = Math.floor(Number(body.counterAmount));
-      if (!Number.isFinite(counterAmount) || counterAmount <= prevBid) {
-        return res.status(400).json({ error: `Counter-bid must be greater than ${prevBid.toLocaleString()} PTS.` });
-      }
-
-      const config = normalizeConfig(auction.config);
-      const bidderTeam = (auction.teams || []).find((t) => t.id === live.highestTeamId);
-      const bidderMetrics = bidderTeam ? computeTeamMetrics(bidderTeam, auction.players, config, live.roundType) : null;
-      if (!bidderMetrics || counterAmount > bidderMetrics.maxPermittedBid) {
-        return res.status(400).json({
-          error: `Counter-bid exceeds ${live.highestTeamName}'s max permitted bid (${bidderMetrics?.maxPermittedBid?.toLocaleString() || 0} PTS).`
-        });
-      }
-
-      live.currentBid = counterAmount;
-      live.bidHistory = [
-        {
-          teamId: bidderTeam.id,
-          teamName: bidderTeam.name,
-          teamTag: bidderTeam.tag || bidderTeam.name.slice(0, 4).toUpperCase(),
-          teamColor: bidderTeam.color || '#f59e0b',
-          amount: counterAmount,
-          note: 'RTM COUNTER',
-          at: new Date().toISOString()
-        },
-        ...(Array.isArray(live.bidHistory) ? live.bidHistory.slice(0, 29) : [])
-      ];
-
-      // Check if RTM team can still afford counterAmount
-      const rtmTeam = (auction.teams || []).find((t) => t.id === live.rtmTeamId);
-      const rtmMetrics = rtmTeam ? computeTeamMetrics(rtmTeam, auction.players, config, live.roundType) : null;
-      if (!rtmMetrics || rtmMetrics.maxPermittedBid < counterAmount) {
-        // RTM team cannot afford counter-raise -> highest bidder wins immediately at counterAmount and RTM card is preserved!
-        finalizePlayerSale(auction, live.highestTeamId, counterAmount, false, Date.now());
-        auction = await persistAuction(auction, supabaseKey);
-        return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
-      }
-
-      const origBid = Number(live.rtmOriginalBid || prevBid);
-      live.phase = 'RTM_FINAL';
-      live.lastEventMsg = `${live.highestTeamName} raised final price from ${origBid.toLocaleString()} to ${counterAmount.toLocaleString()} PTS! Waiting for ${live.rtmTeamName} to Accept via RTM or Decline (keeps RTM Card).`;
-      auction.live_state = live;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      return res.status(400).json({
+        error: 'RTM counter-bid is deprecated — RTM team enters the custom amount in RTM_PENDING and the winning bidder responds YES/NO in RTM_FINAL.'
+      });
     }
 
     // 7b. Live Broadcast Emoji Reactions (Allowed for Audience, Owners & Management)
