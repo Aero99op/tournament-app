@@ -90,6 +90,7 @@
             <div class="auc-round-badges">
               <span class="auc-pill-info" id="auc-round-type-pill">MAIN POOL</span>
               <span class="auc-pill-muted" id="auc-queue-counter">0 Queued &bull; 0 Unsold</span>
+              <span class="auc-sync-pill" id="auc-sync-pill" title="Auto-synced live across Visitor, Owner & Management">LIVE SYNC</span>
             </div>
             <div class="auc-timer-box" id="auc-timer-box">
               <span class="auc-timer-label">LOT TIMER</span>
@@ -214,35 +215,45 @@
             Claim your franchise using its Team Password to unlock live bidding.
           </div>
 
-          <!-- OWNER BIDDING CONSOLE -->
-          <div class="auc-owner-deck" id="auc-owner-deck" style="display:none;">
-            <div class="auc-owner-deck-header">
+          <!-- OWNER BIDDING CONSOLE (ALWAYS VISIBLE FOR OWNER PORTAL) -->
+          <div class="auc-owner-deck" id="auc-owner-deck">
+            <div class="auc-owner-unclaimed-prompt" id="auc-owner-unclaimed-prompt">
               <div>
-                <span class="auc-owner-kicker" id="auc-deck-kicker">VERIFIED TEAM OWNER CONSOLE</span>
-                <h3 id="auc-deck-team-name">Your Team</h3>
+                <span class="auc-owner-kicker">FRANCHISE BIDDING CONSOLE</span>
+                <p id="auc-unclaimed-prompt-text">Select and claim your franchise to unlock live bidding &amp; RTM controls.</p>
               </div>
+              <button type="button" class="auc-btn-emerald" id="btn-deck-open-claim">Claim Team to Bid</button>
             </div>
 
-            <div class="auc-owner-metrics">
-              <div class="om-item"><span>REMAINING PURSE</span><strong id="auc-deck-purse">60,000 PTS</strong></div>
-              <div class="om-item"><span>OPEN SLOTS</span><strong id="auc-deck-slots">4 / 4</strong></div>
-              <div class="om-item"><span>MANDATORY RESERVE</span><strong id="auc-deck-reserve">6,000 PTS</strong></div>
-              <div class="om-item accent"><span>MAX PERMITTED BID</span><strong id="auc-deck-max-bid">54,000 PTS</strong></div>
-              <div class="om-item"><span>RTM CARD</span><strong id="auc-deck-rtm">1 LEFT</strong></div>
-            </div>
+            <div id="auc-owner-claimed-controls" style="display:none;">
+              <div class="auc-owner-deck-header">
+                <div>
+                  <span class="auc-owner-kicker" id="auc-deck-kicker">VERIFIED TEAM OWNER CONSOLE</span>
+                  <h3 id="auc-deck-team-name">Your Team</h3>
+                </div>
+              </div>
 
-            <div class="auc-owner-action-row">
-              <button type="button" class="auc-btn-bid-primary" id="btn-place-bid"><span id="btn-place-bid-label">PLACE BID</span><kbd class="auc-kbd-hint" aria-hidden="true">B</kbd></button>
-              <div class="auc-quick-bid-chips" role="group" aria-label="Quick Jump Bid">
-                <button type="button" class="auc-quick-chip" data-quick-bid-add="1000">+1K</button>
-                <button type="button" class="auc-quick-chip" data-quick-bid-add="2000">+2K</button>
-                <button type="button" class="auc-quick-chip" data-quick-bid-add="5000">+5K</button>
+              <div class="auc-owner-metrics">
+                <div class="om-item"><span>REMAINING PURSE</span><strong id="auc-deck-purse">60,000 PTS</strong></div>
+                <div class="om-item"><span>OPEN SLOTS</span><strong id="auc-deck-slots">4 / 4</strong></div>
+                <div class="om-item"><span>MANDATORY RESERVE</span><strong id="auc-deck-reserve">6,000 PTS</strong></div>
+                <div class="om-item accent"><span>MAX PERMITTED BID</span><strong id="auc-deck-max-bid">54,000 PTS</strong></div>
+                <div class="om-item"><span>RTM CARD</span><strong id="auc-deck-rtm">1 LEFT</strong></div>
               </div>
-              <div class="auc-custom-bid-box">
-                <input type="number" class="auc-input auc-custom-bid-input" id="input-custom-bid" placeholder="Custom PTS" inputmode="numeric" aria-label="Custom Bid Amount">
-                <button type="button" class="auc-btn-gold" id="btn-place-custom-bid">CUSTOM BID</button>
+
+              <div class="auc-owner-action-row">
+                <button type="button" class="auc-btn-bid-primary" id="btn-place-bid"><span id="btn-place-bid-label">PLACE BID</span><kbd class="auc-kbd-hint" aria-hidden="true">B</kbd></button>
+                <div class="auc-quick-bid-chips" role="group" aria-label="Quick Jump Bid">
+                  <button type="button" class="auc-quick-chip" data-quick-bid-add="1000">+1K</button>
+                  <button type="button" class="auc-quick-chip" data-quick-bid-add="2000">+2K</button>
+                  <button type="button" class="auc-quick-chip" data-quick-bid-add="5000">+5K</button>
+                </div>
+                <div class="auc-custom-bid-box">
+                  <input type="number" class="auc-input auc-custom-bid-input" id="input-custom-bid" placeholder="Custom PTS" inputmode="numeric" aria-label="Custom Bid Amount">
+                  <button type="button" class="auc-btn-gold" id="btn-place-custom-bid">CUSTOM BID</button>
+                </div>
+                <div class="auc-bid-guard-reason" id="auc-bid-guard-msg"></div>
               </div>
-              <div class="auc-bid-guard-reason" id="auc-bid-guard-msg"></div>
             </div>
           </div>
         </div>

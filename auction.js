@@ -29,6 +29,9 @@
   let lastCountdownTickSec = -1;
   let isBidSubmitting = false;
   let activeBidSubmitMode = '';
+  let syncInFlight = false;
+  let mutationEpoch = 0;
+  let syncChannel = null;
 
   // Player Photo Upload State
   let pendingAddPlayerPhoto = '';
@@ -130,6 +133,30 @@
     }, 3600);
   }
 
+  function setSyncPillState(state = 'live', text = 'LIVE SYNC') {
+    const pill = document.getElementById('auc-sync-pill');
+    if (!pill) return;
+    pill.classList.toggle('reconnecting', state === 'reconnecting');
+    pill.textContent = text;
+  }
+
+  function broadcastSyncPing(auctionId = '') {
+    const payload = {
+      type: 'auction-updated',
+      auctionId: auctionId || currentAuction?.id || '',
+      at: Date.now()
+    };
+    try {
+      if (!syncChannel && typeof BroadcastChannel === 'function') {
+        syncChannel = new BroadcastChannel('vortex_auction_sync');
+      }
+      syncChannel?.postMessage(payload);
+    } catch (e) {}
+    try {
+      localStorage.setItem('vtx_auc_sync_ping', JSON.stringify(payload));
+    } catch (e) {}
+  }
+
   function getUrlAuctionId() {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -143,27 +170,51 @@
     if (!id) return;
     try {
       const url = new URL(window.location.href);
+      if (url.searchParams.get('id') === id) return;
       url.searchParams.set('id', id);
       window.history.replaceState({}, '', url.toString());
     } catch (e) {}
   }
 
+  function clearUrlAuctionId() {
+    try {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has('id')) return;
+      url.searchParams.delete('id');
+      window.history.replaceState({}, '', url.toString());
+    } catch (e) {}
+  }
+
   async function apiGetAuction(id = '') {
-    const query = id ? `?id=${encodeURIComponent(id)}` : '';
-    const res = await fetch(`/api/auction${query}`, { credentials: 'include' });
+    const params = new URLSearchParams();
+    if (id) params.set('id', id);
+    params.set('portal', PORTAL_MODE);
+    params.set('_ts', String(Date.now()));
+    const res = await fetch(`/api/auction?${params.toString()}`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error || `Failed to load auction (${res.status})`);
+      const err = new Error(data.error || `Failed to load auction (${res.status})`);
+      err.status = res.status;
+      throw err;
     }
     return data;
   }
 
   async function apiPostAuction(payload) {
+    mutationEpoch += 1;
+    const bodyWithPortal = {
+      ...(payload || {}),
+      portal: payload?.portal || PORTAL_MODE
+    };
     const res = await fetch('/api/auction', {
       method: 'POST',
       credentials: 'include',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(bodyWithPortal)
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -176,13 +227,31 @@
     if (data.auction) {
       currentAuction = data.auction;
     }
+    broadcastSyncPing(currentAuction?.id || bodyWithPortal.auctionId || '');
     return data;
   }
 
-  async function refreshAuctionState(silent = false) {
+  async function refreshAuctionState(silent = false, force = false) {
+    if (syncInFlight && !force) return;
+    syncInFlight = true;
+    const startEpoch = mutationEpoch;
     try {
       const targetId = currentAuction?.id || getUrlAuctionId();
-      const data = await apiGetAuction(targetId);
+      let data;
+      try {
+        data = await apiGetAuction(targetId);
+      } catch (err) {
+        if (err && err.status === 404 && targetId) {
+          clearUrlAuctionId();
+          currentAuction = null;
+          data = await apiGetAuction('');
+        } else {
+          throw err;
+        }
+      }
+      if (mutationEpoch !== startEpoch && !force) {
+        return;
+      }
       auctionSummaries = Array.isArray(data.auctions) ? data.auctions : [];
       hasMasterEnvPassword = Boolean(data.hasMasterEnvPassword);
       if (data.auction) {
@@ -193,9 +262,13 @@
         currentAuction = null;
         globalViewerRole = data.viewerRole || 'audience';
       }
+      setSyncPillState('live', 'LIVE SYNC');
       renderAll();
     } catch (err) {
+      setSyncPillState('reconnecting', 'RECONNECTING');
       if (!silent) showToast(err.message, 'error');
+    } finally {
+      syncInFlight = false;
     }
   }
 
@@ -904,7 +977,7 @@
     const ownerGate = document.getElementById('owner-claim-gate');
     const gateTeamSel = document.getElementById('gate-owner-team');
 
-    if (selector) {
+    if (selector && document.activeElement !== selector) {
       if (auctionSummaries.length === 0) {
         selector.innerHTML = '<option value="">No Auctions</option>';
       } else {
@@ -917,7 +990,7 @@
       }
     }
 
-    if (lockRoomSel) {
+    if (lockRoomSel && document.activeElement !== lockRoomSel) {
       lockRoomSel.innerHTML =
         '<option value="">Master Password (Any / All Auctions)</option>' +
         auctionSummaries.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.title)} (${escapeHtml(a.status)})</option>`).join('');
@@ -1000,7 +1073,7 @@
     } else if (PORTAL_MODE === 'owner') {
       const isOwnerClaimed = serverRole === 'owner' && currentAuction.claimedTeamId;
       if (ownerGate) ownerGate.style.display = isOwnerClaimed ? 'none' : 'block';
-      if (gateTeamSel && !isOwnerClaimed) {
+      if (gateTeamSel && !isOwnerClaimed && document.activeElement !== gateTeamSel) {
         const teams = currentAuction.teams || [];
         const prev = gateTeamSel.value;
         gateTeamSel.innerHTML =
@@ -1266,6 +1339,16 @@
     }
   }
 
+  function formatTimerSeconds(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    if (s >= 60) {
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return `${m}:${String(rem).padStart(2, '0')}`;
+    }
+    return `${s}s`;
+  }
+
   function updateCountdownDisplay() {
     const timerValEl = document.getElementById('auc-timer-seconds');
     const timerBarEl = document.getElementById('auc-timer-bar');
@@ -1273,11 +1356,11 @@
 
     const live = currentAuction.liveState || {};
     const cfg = currentAuction.config || {};
-    const totalSec = Math.max(5, Number(cfg.lotDurationSec) || 20);
+    const totalSec = Math.max(5, Number(cfg.lotDurationSec) || 60);
 
     if (live.phase === 'PAUSED') {
       const rem = Math.max(0, Number(live.pausedRemainingSec) || 0);
-      timerValEl.textContent = `${rem}s (PAUSED)`;
+      timerValEl.textContent = `${formatTimerSeconds(rem)} (PAUSED)`;
       timerValEl.classList.remove('urgent');
       timerBarEl.style.width = `${Math.min(100, (rem / totalSec) * 100)}%`;
       return;
@@ -1293,8 +1376,8 @@
 
     const msLeft = Math.max(0, new Date(live.roundEndsAt).getTime() - Date.now());
     const secLeft = Math.ceil(msLeft / 1000);
-    timerValEl.textContent = `${secLeft}s`;
-    timerValEl.classList.toggle('urgent', secLeft <= 5);
+    timerValEl.textContent = formatTimerSeconds(secLeft);
+    timerValEl.classList.toggle('urgent', secLeft <= 10);
     timerBarEl.style.width = `${Math.min(100, (msLeft / (totalSec * 1000)) * 100)}%`;
 
     if (secLeft >= 1 && secLeft <= 5 && secLeft !== lastCountdownTickSec) {
@@ -1589,18 +1672,36 @@
     const deck = document.getElementById('auc-owner-deck');
     const pickerWrap = document.getElementById('auc-mgmt-bid-picker');
     const teamSelect = document.getElementById('auc-mgmt-team-select');
+    const unclaimedPrompt = document.getElementById('auc-owner-unclaimed-prompt');
+    const claimedControls = document.getElementById('auc-owner-claimed-controls');
     if (!deck) return;
 
     const role = currentAuction.viewerRole;
     const allowOwner = PORTAL_MODE === 'owner' && role === 'owner';
     const allowMgmt = PORTAL_MODE === 'management' && role === 'management';
-    if (!allowOwner && !allowMgmt) {
-      deck.style.display = 'none';
-      deck.classList.remove('is-locked');
-      return;
-    }
 
-    if (teams.length === 0) {
+    if (PORTAL_MODE === 'owner') {
+      const activeOwnerTeam = allowOwner
+        ? teams.find((t) => t.id === currentAuction.claimedTeamId) || null
+        : null;
+      deck.style.display = 'block';
+      if (!activeOwnerTeam) {
+        deck.classList.remove('is-locked');
+        if (unclaimedPrompt) unclaimedPrompt.style.display = 'flex';
+        if (claimedControls) claimedControls.style.display = 'none';
+        setElText(
+          'auc-unclaimed-prompt-text',
+          teams.length === 0
+            ? 'Waiting for Management to add franchises — auto-syncing live...'
+            : 'Select and claim your franchise to unlock live bidding & RTM controls.'
+        );
+        const openClaimBtn = document.getElementById('btn-deck-open-claim');
+        if (openClaimBtn) openClaimBtn.disabled = teams.length === 0;
+        return;
+      }
+      if (unclaimedPrompt) unclaimedPrompt.style.display = 'none';
+      if (claimedControls) claimedControls.style.display = 'block';
+    } else if (!allowMgmt || teams.length === 0) {
       deck.style.display = 'none';
       deck.classList.remove('is-locked');
       return;
@@ -1609,7 +1710,7 @@
     deck.style.display = 'block';
     let activeTeam = null;
 
-    if (role === 'owner') {
+    if (PORTAL_MODE === 'owner') {
       if (pickerWrap) pickerWrap.style.display = 'none';
       activeTeam = teams.find((t) => t.id === currentAuction.claimedTeamId) || null;
       setElText('auc-deck-kicker', 'VERIFIED TEAM OWNER CONSOLE');
@@ -1617,12 +1718,14 @@
       if (pickerWrap) pickerWrap.style.display = 'flex';
       setElText('auc-deck-kicker', 'MANAGEMENT OVERRIDE BIDDER');
       if (teamSelect) {
-        const prevVal = teamSelect.value;
-        teamSelect.innerHTML = teams
-          .map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)} (${fmtPts(t.maxPermittedBid)} max)</option>`)
-          .join('');
-        if (prevVal && teams.some((t) => t.id === prevVal)) {
-          teamSelect.value = prevVal;
+        if (document.activeElement !== teamSelect) {
+          const prevVal = teamSelect.value;
+          teamSelect.innerHTML = teams
+            .map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)} (${fmtPts(t.maxPermittedBid)} max)</option>`)
+            .join('');
+          if (prevVal && teams.some((t) => t.id === prevVal)) {
+            teamSelect.value = prevVal;
+          }
         }
         activeTeam = teams.find((t) => t.id === teamSelect.value) || teams[0];
       }
@@ -1931,7 +2034,7 @@
       setElVal('rule-reserve-slot', cfg.reservePerSlot ?? 2000);
       setElVal('rule-max-retentions', cfg.maxRetentions ?? 1);
       setElVal('rule-max-rtm', cfg.maxRtmCards ?? 1);
-      setElVal('rule-lot-sec', cfg.lotDurationSec ?? 20);
+      setElVal('rule-lot-sec', cfg.lotDurationSec ?? 60);
       setElVal('rule-reset-sec', cfg.bidIncrementResetSec ?? 12);
       setElVal('rule-slabs-text', (cfg.bidSlabs || [])
         .map((s) => `${s.upTo}, ${s.increment}, ${s.label || ''}`)
@@ -2247,8 +2350,7 @@
           action: 'unlock-owner',
           auctionId: currentAuction.id,
           teamId,
-          password,
-          switchRole: true
+          password
         });
         setElVal('gate-owner-password', '');
         renderAll();
@@ -2288,7 +2390,7 @@
           });
           setElVal('lock-mgmt-password', '');
           globalViewerRole = 'management';
-          await refreshAuctionState(true);
+          await refreshAuctionState(true, true);
           showToast('Management Command Center unlocked.', 'success');
         } else {
           const title = document.getElementById('lock-create-title')?.value.trim() || '';
@@ -2307,7 +2409,7 @@
             currentAuction = data.auction;
             setUrlAuctionId(currentAuction.id);
           }
-          await refreshAuctionState(true);
+          await refreshAuctionState(true, true);
           showToast('Auction room created & Management unlocked.', 'success');
         }
       } catch (err) {
@@ -2322,6 +2424,7 @@
     document.getElementById('btn-empty-create-auc')?.addEventListener('click', () => openMgmtModal('create'));
     document.getElementById('btn-mgmt-new-auction')?.addEventListener('click', () => openMgmtModal('create'));
     document.getElementById('btn-open-owner-modal')?.addEventListener('click', () => openOwnerModal());
+    document.getElementById('btn-deck-open-claim')?.addEventListener('click', () => openOwnerModal());
 
     document.getElementById('btn-close-mgmt-modal')?.addEventListener('click', () => document.getElementById('modal-mgmt-auth')?.classList.remove('show'));
     document.getElementById('btn-cancel-mgmt-modal')?.addEventListener('click', () => document.getElementById('modal-mgmt-auth')?.classList.remove('show'));
@@ -2392,8 +2495,7 @@
           action: 'unlock-owner',
           auctionId: currentAuction.id,
           teamId,
-          password,
-          switchRole: true
+          password
         });
         document.getElementById('modal-owner-auth')?.classList.remove('show');
         renderAll();
@@ -2411,9 +2513,9 @@
         if (voiceJoined) {
           await leaveVoiceRoom(true);
         }
-        await apiPostAuction({ action: 'logout-role' });
+        await apiPostAuction({ action: 'logout-role', scope: PORTAL_MODE });
         globalViewerRole = 'audience';
-        await refreshAuctionState(true);
+        await refreshAuctionState(true, true);
         showToast(PORTAL_MODE === 'management' ? 'Management Console locked.' : 'Team ownership released.', 'info');
       } catch (err) {
         showToast(err.message, 'error');
@@ -2972,16 +3074,53 @@
     });
   }
 
-  // BOOT
+  // BOOT & REAL-TIME CROSS-PORTAL SYNC
   bindEvents();
   refreshAuctionState(false).finally(() => syncVoiceRoom(true));
 
-  if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => {
-    if (!document.hidden && currentAuction) {
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      syncChannel = new BroadcastChannel('vortex_auction_sync');
+      syncChannel.addEventListener('message', (ev) => {
+        if (ev?.data?.type === 'auction-updated' && !document.hidden) {
+          refreshAuctionState(true);
+          syncVoiceRoom(true);
+        }
+      });
+    }
+  } catch (e) {}
+
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === 'vtx_auc_sync_ping' && ev.newValue && !document.hidden) {
+      refreshAuctionState(true);
+      syncVoiceRoom(true);
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      refreshAuctionState(true);
+      syncVoiceRoom(true);
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    if (!document.hidden) {
       refreshAuctionState(true);
     }
-  }, 2000);
+  });
+
+  window.addEventListener('online', () => {
+    refreshAuctionState(true);
+    syncVoiceRoom(true);
+  });
+
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(() => {
+    if (!document.hidden) {
+      refreshAuctionState(true);
+    }
+  }, 1500);
 
   if (voiceIdlePollTimer) clearInterval(voiceIdlePollTimer);
   voiceIdlePollTimer = setInterval(() => {

@@ -14,7 +14,7 @@ export const CPL_PRESET_CONFIG = {
   stdBasePrice: 2000,
   unsoldBasePrice: 2000,
   reservePerSlot: 2000,
-  lotDurationSec: 20,
+  lotDurationSec: 60,
   bidIncrementResetSec: 12,
   bidSlabs: [
     { upTo: 10000, increment: 500, label: 'Base & Opening Tier' },
@@ -84,7 +84,7 @@ export function normalizeConfig(raw = {}) {
     stdBasePrice,
     unsoldBasePrice: toNonNegInt(raw.unsoldBasePrice, stdBasePrice),
     reservePerSlot: toNonNegInt(raw.reservePerSlot, 2000),
-    lotDurationSec: toPosInt(raw.lotDurationSec, 20, 5, 300),
+    lotDurationSec: toPosInt(raw.lotDurationSec, 60, 5, 300),
     bidIncrementResetSec: toPosInt(raw.bidIncrementResetSec, 12, 3, 120),
     bidSlabs
   };

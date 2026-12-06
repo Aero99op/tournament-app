@@ -86,10 +86,25 @@ function checkPasswordRateLimit(ipHash, failed = false) {
   return true;
 }
 
-function getAuctionAuthContext(req, auctionId = '') {
+function getAuctionAuthContext(req, auctionId = '', preferredPortal = '') {
   const cookies = parseCookies(req.headers?.cookie || '');
   const mgmtRaw = cookies.vtx_auc_mgmt;
   const ownerRaw = cookies.vtx_auc_owner;
+  const portal = String(preferredPortal || '').trim().toLowerCase();
+
+  if (portal === 'audience') {
+    return { role: 'audience', claimedTeamId: null, mgmtScope: null };
+  }
+
+  if (portal === 'owner') {
+    if (ownerRaw && auctionId) {
+      const owner = verifyToken(ownerRaw);
+      if (owner && owner.purpose === 'auction_owner' && owner.auctionId === auctionId && owner.teamId) {
+        return { role: 'owner', claimedTeamId: String(owner.teamId), mgmtScope: null };
+      }
+    }
+    return { role: 'audience', claimedTeamId: null, mgmtScope: null };
+  }
 
   if (mgmtRaw) {
     const mgmt = verifyToken(mgmtRaw);
@@ -98,6 +113,10 @@ function getAuctionAuthContext(req, auctionId = '') {
         return { role: 'management', claimedTeamId: null, mgmtScope: mgmt.auctionId };
       }
     }
+  }
+
+  if (portal === 'management') {
+    return { role: 'audience', claimedTeamId: null, mgmtScope: null };
   }
 
   if (ownerRaw && auctionId) {
@@ -125,6 +144,14 @@ async function fetchAuctionById(auctionId, supabaseKey) {
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 
+const AUCTION_STATUS_PRIORITY = {
+  LIVE: 0,
+  UNSOLD_ROUND: 0,
+  PAUSED: 1,
+  SETUP: 2,
+  COMPLETED: 3
+};
+
 async function listAuctionsSummary(supabaseKey) {
   const res = await fetch(
     `${SUPABASE_URL}/rest/v1/auctions?select=id,title,status,teams,players,created_at,updated_at&order=created_at.desc`,
@@ -137,15 +164,24 @@ async function listAuctionsSummary(supabaseKey) {
   );
   if (!res.ok) throw new Error(`Failed to list auctions (${res.status})`);
   const rows = await res.json();
-  return (Array.isArray(rows) ? rows : []).map((row) => ({
-    id: row.id,
-    title: row.title,
-    status: row.status,
-    teamCount: Array.isArray(row.teams) ? row.teams.length : 0,
-    playerCount: Array.isArray(row.players) ? row.players.length : 0,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
-  }));
+  return (Array.isArray(rows) ? rows : [])
+    .map((row) => ({
+      id: row.id,
+      title: row.title,
+      status: row.status,
+      teamCount: Array.isArray(row.teams) ? row.teams.length : 0,
+      playerCount: Array.isArray(row.players) ? row.players.length : 0,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }))
+    .sort((a, b) => {
+      const pa = AUCTION_STATUS_PRIORITY[String(a.status || 'SETUP').toUpperCase()] ?? 4;
+      const pb = AUCTION_STATUS_PRIORITY[String(b.status || 'SETUP').toUpperCase()] ?? 4;
+      if (pa !== pb) return pa - pb;
+      const ta = new Date(a.updatedAt || a.createdAt || 0).getTime() || 0;
+      const tb = new Date(b.updatedAt || b.createdAt || 0).getTime() || 0;
+      return tb - ta;
+    });
 }
 
 async function persistAuction(auction, supabaseKey) {
@@ -233,11 +269,12 @@ export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
       const requestedId = sanitizeText(req.query?.id || '', 64);
+      const preferredPortal = sanitizeText(req.query?.portal || '', 16).toLowerCase();
       const listMode = req.query?.list === '1';
 
       if (listMode || !requestedId) {
         const summaries = await listAuctionsSummary(supabaseKey);
-        const authCheck = getAuctionAuthContext(req, requestedId);
+        const authCheck = getAuctionAuthContext(req, requestedId, preferredPortal);
 
         if (listMode && !requestedId) {
           return res.status(200).json({
@@ -265,7 +302,7 @@ export default async function handler(req, res) {
         if (resolved.changed) {
           auction = await persistAuction(resolved.auction, supabaseKey);
         }
-        const ctx = getAuctionAuthContext(req, auction.id);
+        const ctx = getAuctionAuthContext(req, auction.id, preferredPortal);
         return res.status(200).json({
           auction: sanitizeAuctionForClient(auction, ctx),
           auctions: summaries,
@@ -282,7 +319,7 @@ export default async function handler(req, res) {
         auction = await persistAuction(resolved.auction, supabaseKey);
       }
       const summaries = await listAuctionsSummary(supabaseKey);
-      const ctx = getAuctionAuthContext(req, auction.id);
+      const ctx = getAuctionAuthContext(req, auction.id, preferredPortal);
       return res.status(200).json({
         auction: sanitizeAuctionForClient(auction, ctx),
         auctions: summaries,
@@ -300,13 +337,21 @@ export default async function handler(req, res) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = sanitizeText(body.action || req.query?.action || '', 40);
+    const preferredPortal = sanitizeText(body.portal || req.query?.portal || '', 16).toLowerCase();
     const isSecure = isHttpsRequest(req);
     const ipHash = hashIdentifier(getClientIp(req));
 
-    // 1. Logout Auction Role
+    // 1. Logout Auction Role (scoped per portal when scope is provided)
     if (action === 'logout-role') {
-      appendCookie(res, buildCookie('vtx_auc_mgmt', '', 0, isSecure, '/'));
-      appendCookie(res, buildCookie('vtx_auc_owner', '', 0, isSecure, '/'));
+      const scope = sanitizeText(body.scope || preferredPortal || '', 16).toLowerCase();
+      if (scope === 'owner') {
+        appendCookie(res, buildCookie('vtx_auc_owner', '', 0, isSecure, '/'));
+      } else if (scope === 'management') {
+        appendCookie(res, buildCookie('vtx_auc_mgmt', '', 0, isSecure, '/'));
+      } else {
+        appendCookie(res, buildCookie('vtx_auc_mgmt', '', 0, isSecure, '/'));
+        appendCookie(res, buildCookie('vtx_auc_owner', '', 0, isSecure, '/'));
+      }
       return res.status(200).json({ success: true, viewerRole: 'audience', claimedTeamId: null });
     }
 
@@ -349,7 +394,7 @@ export default async function handler(req, res) {
 
     // 3. Create New Auction (Management-protected)
     if (action === 'create-auction') {
-      const ctx = getAuctionAuthContext(req, '*');
+      const ctx = getAuctionAuthContext(req, '*', preferredPortal);
       const masterPass = String(process.env.AUCTION_ADMIN_PASSWORD || '').trim();
       const suppliedMgmtPass = String(body.managementPassword || body.adminPassword || '');
 
@@ -466,8 +511,8 @@ export default async function handler(req, res) {
         return res.status(401).json({ error: `Incorrect owner password for ${team.name}.` });
       }
 
-      // Clear any active mgmt cookie ONLY if caller explicitly switches to owner
-      if (body.switchRole) {
+      // Clear any active mgmt cookie ONLY if caller explicitly asks to clear management session
+      if (body.clearMgmt === true) {
         appendCookie(res, buildCookie('vtx_auc_mgmt', '', 0, isSecure, '/'));
       }
       const ownerToken = signToken({ purpose: 'auction_owner', auctionId: auction.id, teamId: team.id }, 60 * 60 * 12);
@@ -486,7 +531,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const ctx = getAuctionAuthContext(req, auction.id);
+    const ctx = getAuctionAuthContext(req, auction.id, preferredPortal);
 
     // 5. Place Live Bid (Claimed Owner OR Management override)
     if (action === 'place-bid') {

@@ -1516,3 +1516,279 @@ test('Auction allowedBuys (1/4 pre-retained math), squad-full/empty-purse bid lo
   }
 });
 
+test('Mega Auction: 60s Default Timer, Dual-Cookie Portal Isolation, Scoped Logout & Active-Room Auto-Select', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    // (a) Default lotDurationSec === 60 for both preset and custom rooms
+    const setupRoomRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'Setup Room 1',
+          managementPassword: 'Mgmt#Password1',
+          useCplPreset: true
+        }
+      }),
+      setupRoomRes
+    );
+    assert.equal(setupRoomRes.statusCode, 201);
+    const setupRoomId = setupRoomRes.body.auction.id;
+    assert.equal(setupRoomRes.body.auction.config.lotDurationSec, 60);
+
+    const liveRoomRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'Live Night Auction',
+          managementPassword: 'Mgmt#Password2',
+          useCplPreset: false
+        }
+      }),
+      liveRoomRes
+    );
+    assert.equal(liveRoomRes.statusCode, 201);
+    const liveRoomId = liveRoomRes.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(liveRoomRes);
+    assert.equal(liveRoomRes.body.auction.config.lotDurationSec, 60);
+
+    // Setup team + player in liveRoom and START it
+    const teamRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: liveRoomId,
+          portal: 'management',
+          name: 'Alpha Strikers',
+          tag: 'ALP',
+          ownerPassword: 'alp-owner-pass'
+        }
+      }),
+      teamRes
+    );
+    assert.equal(teamRes.statusCode, 200);
+    const alphaTeam = teamRes.body.auction.teams.find((t) => t.name === 'Alpha Strikers');
+    assert.ok(alphaTeam);
+
+    const team2Res = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: liveRoomId,
+          portal: 'management',
+          name: 'Beta Legends',
+          tag: 'BET',
+          ownerPassword: 'bet-owner-pass'
+        }
+      }),
+      team2Res
+    );
+    assert.equal(team2Res.statusCode, 200);
+
+    const playerRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: liveRoomId,
+          portal: 'management',
+          players: [{ name: 'Clutch_One', uid: '9911', role: 'Rusher' }]
+        }
+      }),
+      playerRes
+    );
+    assert.equal(playerRes.statusCode, 200);
+
+    const startRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'control-auction', auctionId: liveRoomId, portal: 'management', command: 'START' }
+      }),
+      startRes
+    );
+    assert.equal(startRes.statusCode, 200, JSON.stringify(startRes.body));
+    assert.equal(startRes.body.auction.status, 'LIVE');
+
+    // Newer idle SETUP room created after LIVE room to confirm active LIVE priority
+    const newerSetupRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'Later Setup Draft',
+          managementPassword: 'Mgmt#Password3',
+          useCplPreset: true
+        }
+      }),
+      newerSetupRes
+    );
+    assert.equal(newerSetupRes.statusCode, 201);
+
+    // (b) Dual-cookie isolation: claim owner while already holding vtx_auc_mgmt
+    const claimRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'unlock-owner',
+          auctionId: liveRoomId,
+          portal: 'owner',
+          teamId: alphaTeam.id,
+          password: 'alp-owner-pass'
+        }
+      }),
+      claimRes
+    );
+    assert.equal(claimRes.statusCode, 200);
+    assert.equal(claimRes.body.viewerRole, 'owner');
+    const dualCookie = mergeCookies(mgmtCookie, claimRes);
+    assert.ok(dualCookie.includes('vtx_auc_mgmt='), 'vtx_auc_mgmt must be preserved on unlock-owner');
+    assert.ok(dualCookie.includes('vtx_auc_owner='), 'vtx_auc_owner must be set on unlock-owner');
+
+    const getAsOwner = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${liveRoomId}&portal=owner`,
+        query: { id: liveRoomId, portal: 'owner' },
+        headers: { cookie: dualCookie }
+      }),
+      getAsOwner
+    );
+    assert.equal(getAsOwner.statusCode, 200);
+    assert.equal(getAsOwner.body.auction.viewerRole, 'owner');
+    assert.equal(getAsOwner.body.auction.claimedTeamId, alphaTeam.id);
+
+    const getAsAudience = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${liveRoomId}&portal=audience`,
+        query: { id: liveRoomId, portal: 'audience' },
+        headers: { cookie: dualCookie }
+      }),
+      getAsAudience
+    );
+    assert.equal(getAsAudience.statusCode, 200);
+    assert.equal(getAsAudience.body.auction.viewerRole, 'audience');
+    assert.equal(getAsAudience.body.auction.claimedTeamId, null);
+
+    const getAsMgmt = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${liveRoomId}&portal=management`,
+        query: { id: liveRoomId, portal: 'management' },
+        headers: { cookie: dualCookie }
+      }),
+      getAsMgmt
+    );
+    assert.equal(getAsMgmt.statusCode, 200);
+    assert.equal(getAsMgmt.body.auction.viewerRole, 'management');
+
+    // Place bid as claimed owner even while vtx_auc_mgmt cookie is also present
+    const bidRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dualCookie },
+        body: {
+          action: 'place-bid',
+          auctionId: liveRoomId,
+          portal: 'owner'
+        }
+      }),
+      bidRes
+    );
+    assert.equal(bidRes.statusCode, 200);
+    assert.equal(bidRes.body.auction.liveState.highestTeamId, alphaTeam.id);
+
+    // Scoped owner logout preserves vtx_auc_mgmt
+    const logoutOwnerRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dualCookie },
+        body: {
+          action: 'logout-role',
+          auctionId: liveRoomId,
+          portal: 'owner',
+          scope: 'owner'
+        }
+      }),
+      logoutOwnerRes
+    );
+    assert.equal(logoutOwnerRes.statusCode, 200);
+    const afterOwnerLogoutCookie = mergeCookies(dualCookie, logoutOwnerRes);
+    assert.ok(afterOwnerLogoutCookie.includes('vtx_auc_mgmt='), 'vtx_auc_mgmt must survive scope: owner logout');
+
+    const checkOwnerLoggedOut = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${liveRoomId}&portal=owner`,
+        query: { id: liveRoomId, portal: 'owner' },
+        headers: { cookie: afterOwnerLogoutCookie }
+      }),
+      checkOwnerLoggedOut
+    );
+    assert.equal(checkOwnerLoggedOut.body.auction.viewerRole, 'audience');
+
+    const checkMgmtPreserved = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${liveRoomId}&portal=management`,
+        query: { id: liveRoomId, portal: 'management' },
+        headers: { cookie: afterOwnerLogoutCookie }
+      }),
+      checkMgmtPreserved
+    );
+    assert.equal(checkMgmtPreserved.body.auction.viewerRole, 'management');
+
+    // (c) Active-room priority auto-selection on GET /api/auction?portal=audience (no id)
+    const autoSelectAud = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: '/api/auction?portal=audience',
+        query: { portal: 'audience' }
+      }),
+      autoSelectAud
+    );
+    assert.equal(autoSelectAud.statusCode, 200);
+    assert.equal(autoSelectAud.body.auction.id, liveRoomId);
+    assert.equal(autoSelectAud.body.auctions[0].id, liveRoomId);
+    assert.ok(autoSelectAud.body.auctions.some((a) => a.id === setupRoomId));
+  } finally {
+    mem.restore();
+  }
+});
+
+
