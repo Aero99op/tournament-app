@@ -10,6 +10,13 @@ import tournamentsHandler from '../api/tournaments.js';
 import registerSquadHandler from '../api/register-squad.js';
 import scanGmailHandler from '../api/scan-gmail-payments.js';
 import auctionHandler from '../api/auction.js';
+import {
+  normalizeConfig,
+  presentNextPlayer,
+  placeTeamBid,
+  resolveTimerIfElapsed,
+  sanitizeAuctionForClient
+} from '../api/_lib/auction-engine.js';
 
 const otpSendHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/otp-send', query: { ...(req.query || {}), action: 'otp-send' } }, res);
 const otpVerifyHandler = (req, res) => authActionHandler({ ...req, url: '/api/auth/otp-verify', query: { ...(req.query || {}), action: 'otp-verify' } }, res);
@@ -1790,5 +1797,114 @@ test('Mega Auction: 60s Default Timer, Dual-Cookie Portal Isolation, Scoped Logo
     mem.restore();
   }
 });
+
+test('Mega Auction: Full 1-Minute Reset on Every Bid, Auto-Sold/Unsold Expiry & Next-Player Cycle, Legacy Config Upgrade', () => {
+  // 1. Legacy 20s / 12s config auto-upgrades to 60s full_lot
+  const upgraded = normalizeConfig({ lotDurationSec: 20, bidIncrementResetSec: 12 });
+  assert.equal(upgraded.lotDurationSec, 60);
+  assert.equal(upgraded.bidIncrementResetSec, 60);
+  assert.equal(upgraded.timerResetMode, 'full_lot');
+
+  // 2. Explicit custom full_lot config preserves custom seconds & syncs reset sec
+  const customCfg = normalizeConfig({ lotDurationSec: 45, timerResetMode: 'full_lot' });
+  assert.equal(customCfg.lotDurationSec, 45);
+  assert.equal(customCfg.bidIncrementResetSec, 45);
+  assert.equal(customCfg.timerResetMode, 'full_lot');
+
+  // 3. Multi-bid reset loop across Main Pool -> Auto-SOLD -> Next Player -> Auto-UNSOLD -> Unsold Re-Entry
+  const cfg = normalizeConfig({ purseCap: 60000, squadSize: 4, stdBasePrice: 2000, unsoldBasePrice: 2000, reservePerSlot: 2000 });
+  const auction = {
+    id: 'auc_timer_test',
+    title: '1-Min Bid Reset Verification',
+    status: 'LIVE',
+    updated_at: new Date().toISOString(),
+    config: cfg,
+    teams: [
+      { id: 'tm_a', name: 'Team Alpha', tag: 'ALP', color: '#22d3ee', purseTotal: 60000, purseRemaining: 60000, rtmCardsRemaining: 1, rtmUsed: 0 },
+      { id: 'tm_b', name: 'Team Bravo', tag: 'BRV', color: '#f59e0b', purseTotal: 60000, purseRemaining: 60000, rtmCardsRemaining: 1, rtmUsed: 0 }
+    ],
+    players: [
+      { id: 'pl_1', name: 'Player_One', orderIndex: 1, status: 'POOL', basePrice: 2000 },
+      { id: 'pl_2', name: 'Player_Two', orderIndex: 2, status: 'POOL', basePrice: 2000 }
+    ],
+    live_state: {
+      phase: 'IDLE',
+      roundType: 'MAIN',
+      currentPlayerId: null,
+      basePrice: 0,
+      currentBid: 0,
+      highestTeamId: null,
+      highestTeamName: '',
+      bidHistory: [],
+      rtmTeamId: null,
+      rtmTeamName: '',
+      rtmOriginalBidderId: null,
+      rtmCounterAllowed: false,
+      roundEndsAt: null,
+      pausedRemainingSec: 0,
+      lastEventMsg: '',
+      reactions: []
+    }
+  };
+
+  const t0 = 1_700_000_000_000;
+  presentNextPlayer(auction, t0);
+  assert.equal(auction.live_state.currentPlayerId, 'pl_1');
+  assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), t0 + 60_000);
+
+  // 4. Opening bid at t0 + 45s resets timer to full +60s
+  const tBid1 = t0 + 45_000;
+  const b1 = placeTeamBid(auction, 'tm_a', tBid1);
+  assert.equal(b1.ok, true);
+  assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), tBid1 + 60_000);
+
+  // 5. Counter-bid by Team Bravo at t0 + 95s resets timer to full +60s
+  const tBid2 = t0 + 95_000;
+  const b2 = placeTeamBid(auction, 'tm_b', tBid2);
+  assert.equal(b2.ok, true);
+  assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), tBid2 + 60_000);
+
+  // 6. Custom jump bid by Team Alpha at t0 + 150s resets timer to full +60s
+  const tBid3 = t0 + 150_000;
+  const b3 = placeTeamBid(auction, 'tm_a', tBid3, 8000);
+  assert.equal(b3.ok, true);
+  assert.equal(b3.amount, 8000);
+  assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), tBid3 + 60_000);
+
+  // 7. 59s after final bid -> still open; 60s after final bid -> SOLD + Player_Two presented with fresh 60s
+  const notYet = resolveTimerIfElapsed(auction, tBid3 + 59_000);
+  assert.equal(notYet.changed, false);
+  assert.equal(auction.live_state.currentPlayerId, 'pl_1');
+
+  const settleTime = tBid3 + 60_000;
+  const soldRes = resolveTimerIfElapsed(auction, settleTime);
+  assert.equal(soldRes.changed, true);
+  const pl1 = auction.players.find((p) => p.id === 'pl_1');
+  assert.equal(pl1.status, 'SOLD');
+  assert.equal(pl1.soldToTeamId, 'tm_a');
+  assert.equal(pl1.soldPrice, 8000);
+  assert.equal(auction.live_state.currentPlayerId, 'pl_2');
+  assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), settleTime + 60_000);
+
+  // 8. Player_Two receives NO bids -> expires at settleTime + 60s -> UNSOLD -> auto Unsold Pool Re-Entry with 60s -> bid at +50s resets +60s
+  const unsoldTime = settleTime + 60_000;
+  const unsoldRes = resolveTimerIfElapsed(auction, unsoldTime);
+  assert.equal(unsoldRes.changed, true);
+  assert.equal(auction.status, 'UNSOLD_ROUND');
+  assert.equal(auction.live_state.roundType, 'UNSOLD');
+  assert.equal(auction.live_state.currentPlayerId, 'pl_2');
+  assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), unsoldTime + 60_000);
+
+  const tUnsoldBid = unsoldTime + 50_000;
+  const bUnsold = placeTeamBid(auction, 'tm_b', tUnsoldBid);
+  assert.equal(bUnsold.ok, true);
+  assert.equal(new Date(auction.live_state.roundEndsAt).getTime(), tUnsoldBid + 60_000);
+
+  // 9. sanitizeAuctionForClient includes finite numeric serverNow
+  const clientView = sanitizeAuctionForClient(auction, { role: 'audience', claimedTeamId: null });
+  assert.equal(typeof clientView.serverNow, 'number');
+  assert.ok(Number.isFinite(clientView.serverNow));
+});
+
 
 

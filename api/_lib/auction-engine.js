@@ -15,7 +15,8 @@ export const CPL_PRESET_CONFIG = {
   unsoldBasePrice: 2000,
   reservePerSlot: 2000,
   lotDurationSec: 60,
-  bidIncrementResetSec: 12,
+  bidIncrementResetSec: 60,
+  timerResetMode: 'full_lot',
   bidSlabs: [
     { upTo: 10000, increment: 500, label: 'Base & Opening Tier' },
     { upTo: 30000, increment: 1000, label: 'Mid & Competitive Tier' },
@@ -74,6 +75,13 @@ export function normalizeConfig(raw = {}) {
   }
 
   const stdBasePrice = toNonNegInt(raw.stdBasePrice, 2000);
+  const isLegacyDefaultTimer =
+    !raw.timerResetMode &&
+    Number(raw.lotDurationSec) === 20 &&
+    Number(raw.bidIncrementResetSec) === 12;
+  const lotDurationSec = isLegacyDefaultTimer
+    ? 60
+    : toPosInt(raw.lotDurationSec, 60, 5, 300);
 
   return {
     presetName: sanitizeText(raw.presetName || 'Custom Auction', 40) || 'Custom Auction',
@@ -84,8 +92,9 @@ export function normalizeConfig(raw = {}) {
     stdBasePrice,
     unsoldBasePrice: toNonNegInt(raw.unsoldBasePrice, stdBasePrice),
     reservePerSlot: toNonNegInt(raw.reservePerSlot, 2000),
-    lotDurationSec: toPosInt(raw.lotDurationSec, 60, 5, 300),
-    bidIncrementResetSec: toPosInt(raw.bidIncrementResetSec, 12, 3, 120),
+    lotDurationSec,
+    bidIncrementResetSec: lotDurationSec,
+    timerResetMode: 'full_lot',
     bidSlabs
   };
 }
@@ -469,10 +478,9 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount =
     ...(Array.isArray(live.bidHistory) ? live.bidHistory.slice(0, 29) : [])
   ];
 
-  const remainingMs = live.roundEndsAt ? Math.max(0, new Date(live.roundEndsAt).getTime() - nowMs) : 0;
-  const resetMs = Math.max(remainingMs, config.bidIncrementResetSec * 1000);
-  live.roundEndsAt = new Date(nowMs + resetMs).toISOString();
-  live.lastEventMsg = `${team.name} ${isCustomJump ? 'custom bids' : 'bids'} ${nextBid.toLocaleString()} PTS for ${currentPlayer?.name || 'player'}.`;
+  const resetSec = Math.max(5, Number(config.lotDurationSec) || 60);
+  live.roundEndsAt = new Date(nowMs + resetSec * 1000).toISOString();
+  live.lastEventMsg = `${team.name} ${isCustomJump ? 'custom bids' : 'bids'} ${nextBid.toLocaleString()} PTS for ${currentPlayer?.name || 'player'} — timer reset to ${resetSec}s.`;
   auction.live_state = live;
 
   return { ok: true, amount: nextBid };
@@ -548,6 +556,7 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
     title: auction.title,
     status: auction.status,
     updatedAt: auction.updated_at,
+    serverNow: Date.now(),
     viewerRole: authContext.role || 'audience',
     claimedTeamId: authContext.claimedTeamId || null,
     config,

@@ -32,6 +32,19 @@
   let syncInFlight = false;
   let mutationEpoch = 0;
   let syncChannel = null;
+  let serverClockOffsetMs = 0;
+
+  function syncServerClock(serverNow, reqStartMs) {
+    const srv = Number(serverNow);
+    if (!Number.isFinite(srv) || srv <= 0) return;
+    const now = Date.now();
+    const estLocal = Number.isFinite(reqStartMs) ? Math.round((reqStartMs + now) / 2) : now;
+    serverClockOffsetMs = srv - estLocal;
+  }
+
+  function getSyncedNowMs() {
+    return Date.now() + serverClockOffsetMs;
+  }
 
   // Player Photo Upload State
   let pendingAddPlayerPhoto = '';
@@ -190,6 +203,7 @@
     if (id) params.set('id', id);
     params.set('portal', PORTAL_MODE);
     params.set('_ts', String(Date.now()));
+    const reqStartMs = Date.now();
     const res = await fetch(`/api/auction?${params.toString()}`, {
       credentials: 'include',
       cache: 'no-store'
@@ -200,6 +214,7 @@
       err.status = res.status;
       throw err;
     }
+    syncServerClock(data?.auction?.serverNow, reqStartMs);
     return data;
   }
 
@@ -209,6 +224,7 @@
       ...(payload || {}),
       portal: payload?.portal || PORTAL_MODE
     };
+    const reqStartMs = Date.now();
     const res = await fetch('/api/auction', {
       method: 'POST',
       credentials: 'include',
@@ -217,6 +233,7 @@
       body: JSON.stringify(bodyWithPortal)
     });
     const data = await res.json().catch(() => ({}));
+    syncServerClock(data?.auction?.serverNow, reqStartMs);
     if (!res.ok) {
       if (data.auction) {
         currentAuction = data.auction;
@@ -1320,6 +1337,8 @@
     // 3. Detect Bid Increase
     if (curId && live.highestTeamId && bidSig !== prevBidSig && (phase === 'BIDDING' || phase === 'RTM_FINAL')) {
       triggerAnimClass(document.getElementById('auc-bid-highlight-box'), 'auc-anim-bid-pop');
+      triggerAnimClass(document.getElementById('auc-timer-box'), 'auc-timer-reset-flash');
+      lastCountdownTickSec = -1;
       playAuctionSound('bid');
     }
     prevBidSig = bidSig;
@@ -1341,7 +1360,8 @@
 
   function formatTimerSeconds(sec) {
     const s = Math.max(0, Math.floor(Number(sec) || 0));
-    if (s >= 60) {
+    const lotDuration = Number(currentAuction?.config?.lotDurationSec) || 60;
+    if (s >= 60 || lotDuration >= 60) {
       const m = Math.floor(s / 60);
       const rem = s % 60;
       return `${m}:${String(rem).padStart(2, '0')}`;
@@ -1367,14 +1387,16 @@
     }
 
     if (live.phase !== 'BIDDING' || !live.roundEndsAt) {
-      timerValEl.textContent = live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL' ? 'RTM' : '--s';
+      timerValEl.textContent = live.phase === 'RTM_PENDING' || live.phase === 'RTM_COUNTER' || live.phase === 'RTM_FINAL' ? 'RTM' : '--:--';
       timerValEl.classList.remove('urgent');
       timerBarEl.style.width = '0%';
       lastCountdownTickSec = -1;
       return;
     }
 
-    const msLeft = Math.max(0, new Date(live.roundEndsAt).getTime() - Date.now());
+    const syncedNow = getSyncedNowMs();
+    const endMs = new Date(live.roundEndsAt).getTime();
+    const msLeft = Math.max(0, endMs - syncedNow);
     const secLeft = Math.ceil(msLeft / 1000);
     timerValEl.textContent = formatTimerSeconds(secLeft);
     timerValEl.classList.toggle('urgent', secLeft <= 10);
@@ -1386,9 +1408,9 @@
     }
 
     const lotSig = `${live.currentPlayerId}:${live.roundEndsAt}`;
-    if (msLeft <= 0 && timerExpirySyncedForLot !== lotSig) {
+    if (syncedNow >= endMs + 120 && timerExpirySyncedForLot !== lotSig) {
       timerExpirySyncedForLot = lotSig;
-      refreshAuctionState(true);
+      refreshAuctionState(true, true);
     }
   }
 
@@ -2035,7 +2057,6 @@
       setElVal('rule-max-retentions', cfg.maxRetentions ?? 1);
       setElVal('rule-max-rtm', cfg.maxRtmCards ?? 1);
       setElVal('rule-lot-sec', cfg.lotDurationSec ?? 60);
-      setElVal('rule-reset-sec', cfg.bidIncrementResetSec ?? 12);
       setElVal('rule-slabs-text', (cfg.bidSlabs || [])
         .map((s) => `${s.upTo}, ${s.increment}, ${s.label || ''}`)
         .join('\n'));
@@ -2968,7 +2989,8 @@
             maxRetentions: document.getElementById('rule-max-retentions')?.value,
             maxRtmCards: document.getElementById('rule-max-rtm')?.value,
             lotDurationSec: document.getElementById('rule-lot-sec')?.value,
-            bidIncrementResetSec: document.getElementById('rule-reset-sec')?.value,
+            bidIncrementResetSec: document.getElementById('rule-lot-sec')?.value,
+            timerResetMode: 'full_lot',
             bidSlabs
           }
         });

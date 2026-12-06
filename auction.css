@@ -634,10 +634,28 @@ input[type="file"].auc-input::file-selector-button {
   font-weight: 800;
   color: var(--gold-bright);
   letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .auc-timer-val.urgent {
   color: var(--rose-bright);
+}
+
+.auc-timer-box.auc-timer-reset-flash .auc-timer-val {
+  animation: aucTimerResetFlash 0.65s ease-out;
+}
+
+@keyframes aucTimerResetFlash {
+  0% {
+    color: var(--emerald-bright);
+    transform: scale(1.16);
+    text-shadow: 0 0 14px rgba(16, 185, 129, 0.75);
+  }
+  100% {
+    color: var(--gold-bright);
+    transform: scale(1);
+    text-shadow: none;
+  }
 }
 
 .auc-timer-track {
