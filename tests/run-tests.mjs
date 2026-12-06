@@ -2311,7 +2311,310 @@ test('Mega Auction: Strict Tiered Bid Slabs (2k-10k +500, 10k-30k +1000, 30k-60k
   }
 });
 
+test('10. Mega Auction: Team Custom Logos, CPL Official Icon Logo & Auto-Matched Arena Theme Sync', async () => {
+  const mem = createMemorySupabase();
+  try {
+    const sampleRedPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const sampleGoldPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
 
+    const createResObj = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'create-auction',
+          title: 'Branding Sync Arena',
+          managementPassword: 'mgr-brand-99',
+          useCplPreset: true
+        }
+      }),
+      createResObj
+    );
+    assert.equal(createResObj.statusCode, 201);
+    const aucId = createResObj.body.auction.id;
+    const mgmtCookie = extractCookiesHeader(createResObj);
+    assert.equal(createResObj.body.auction.config.branding.themePrimary, '#f59e0b');
+    assert.equal(createResObj.body.auction.config.branding.themeBgHex, '#06080d');
+    assert.equal(createResObj.body.auction.config.branding.cplLogoUrl, '');
 
+    // 1. Create Team A with valid custom PNG logo
+    const resTeamA = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Crimson Kings',
+          tag: 'CRK',
+          color: '#e11d48',
+          ownerPassword: 'crk-pass',
+          logoUrl: sampleRedPng
+        }
+      }),
+      resTeamA
+    );
+    assert.equal(resTeamA.statusCode, 200);
+    const teamA = resTeamA.body.auction.teams.find((t) => t.tag === 'CRK');
+    assert.ok(teamA);
+    assert.equal(teamA.logoUrl, sampleRedPng);
 
+    // 2. Reject SVG and external URL in upsert-team logoUrl
+    const resBadSvg = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'Evil SVG Club',
+          tag: 'SVG',
+          ownerPassword: 'svg-pass',
+          logoUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='
+        }
+      }),
+      resBadSvg
+    );
+    assert.equal(resBadSvg.statusCode, 400);
 
+    const resBadExt = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          name: 'External URL Club',
+          tag: 'EXT',
+          ownerPassword: 'ext-pass',
+          logoUrl: 'https://example.com/logo.png'
+        }
+      }),
+      resBadExt
+    );
+    assert.equal(resBadExt.statusCode, 400);
+
+    // 3. Edit Team A omitting logoUrl preserves existing logo; logoUrl: '' clears it
+    const resPreserveLogo = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          teamId: teamA.id,
+          name: 'Crimson Kings XI',
+          tag: 'CRK'
+        }
+      }),
+      resPreserveLogo
+    );
+    assert.equal(resPreserveLogo.statusCode, 200);
+    assert.equal(resPreserveLogo.body.auction.teams.find((t) => t.id === teamA.id).logoUrl, sampleRedPng);
+
+    const resClearLogo = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          teamId: teamA.id,
+          name: 'Crimson Kings XI',
+          tag: 'CRK',
+          logoUrl: ''
+        }
+      }),
+      resClearLogo
+    );
+    assert.equal(resClearLogo.statusCode, 200);
+    assert.equal(resClearLogo.body.auction.teams.find((t) => t.id === teamA.id).logoUrl, '');
+
+    // Re-attach logo so Audience GET can verify it
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'upsert-team',
+          auctionId: aucId,
+          teamId: teamA.id,
+          name: 'Crimson Kings XI',
+          tag: 'CRK',
+          logoUrl: sampleRedPng
+        }
+      }),
+      createRes()
+    );
+
+    // 4. Owner session cannot update-branding (403)
+    const ownerClaimRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'unlock-owner', auctionId: aucId, portal: 'owner', teamId: teamA.id, password: 'crk-pass' }
+      }),
+      ownerClaimRes
+    );
+    assert.equal(ownerClaimRes.statusCode, 200);
+    const ownerCookie = extractCookiesHeader(ownerClaimRes);
+
+    const forbiddenBrandingRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: ownerCookie },
+        body: {
+          action: 'update-branding',
+          auctionId: aucId,
+          cplLogoUrl: sampleGoldPng,
+          themePrimary: '#e11d48'
+        }
+      }),
+      forbiddenBrandingRes
+    );
+    assert.equal(forbiddenBrandingRes.statusCode, 403);
+
+    // 5. Reject SVG in update-branding
+    const badBrandSvg = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'update-branding',
+          auctionId: aucId,
+          cplLogoUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='
+        }
+      }),
+      badBrandSvg
+    );
+    assert.equal(badBrandSvg.statusCode, 400);
+
+    // 6. Management updates CPL Official Logo + theme colors -> syncs to Audience & Owner GETs
+    const goodBrandRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'update-branding',
+          auctionId: aucId,
+          cplLogoUrl: sampleGoldPng,
+          themePrimary: '#E11D48',
+          themeSecondary: '#FBBF24',
+          themeBgHex: '#270D1A',
+          useLogoBackdrop: true
+        }
+      }),
+      goodBrandRes
+    );
+    assert.equal(goodBrandRes.statusCode, 200);
+    assert.equal(goodBrandRes.body.auction.config.branding.cplLogoUrl, sampleGoldPng);
+    assert.equal(goodBrandRes.body.auction.config.branding.themePrimary, '#e11d48');
+    assert.equal(goodBrandRes.body.auction.config.branding.themeBgHex, '#270d1a');
+
+    // Verify Audience GET (unauthenticated) receives both Team logo and CPL branding
+    const audienceGet = createRes();
+    await auctionHandler(
+      createReq({ method: 'GET', url: `/api/auction?id=${aucId}&portal=audience`, query: { id: aucId, portal: 'audience' } }),
+      audienceGet
+    );
+    assert.equal(audienceGet.statusCode, 200);
+    assert.equal(audienceGet.body.auction.teams.find((t) => t.id === teamA.id).logoUrl, sampleRedPng);
+    assert.equal(audienceGet.body.auction.config.branding.cplLogoUrl, sampleGoldPng);
+    assert.equal(audienceGet.body.auction.config.branding.themePrimary, '#e11d48');
+    assert.equal(audienceGet.body.auction.config.branding.themeBgHex, '#270d1a');
+
+    // Verify Owner GET also sees updated branding
+    const ownerGet = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'GET',
+        url: `/api/auction?id=${aucId}&portal=owner`,
+        headers: { cookie: ownerCookie },
+        query: { id: aucId, portal: 'owner' }
+      }),
+      ownerGet
+    );
+    assert.equal(ownerGet.statusCode, 200);
+    assert.equal(ownerGet.body.auction.config.branding.themeSecondary, '#fbbf24');
+
+    // 7. update-config (custom & useCplPreset) preserves branding instead of wiping it!
+    const cfgSaveRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'update-config',
+          auctionId: aucId,
+          title: 'Branding Preserved Arena',
+          config: { purseCap: 70000 }
+        }
+      }),
+      cfgSaveRes
+    );
+    assert.equal(cfgSaveRes.statusCode, 200);
+    assert.equal(cfgSaveRes.body.auction.config.purseCap, 70000);
+    assert.equal(cfgSaveRes.body.auction.config.branding.cplLogoUrl, sampleGoldPng);
+    assert.equal(cfgSaveRes.body.auction.config.branding.themePrimary, '#e11d48');
+
+    const presetResetRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'update-config',
+          auctionId: aucId,
+          useCplPreset: true
+        }
+      }),
+      presetResetRes
+    );
+    assert.equal(presetResetRes.statusCode, 200);
+    assert.equal(presetResetRes.body.auction.config.branding.cplLogoUrl, sampleGoldPng);
+    assert.equal(presetResetRes.body.auction.config.branding.themeBgHex, '#270d1a');
+
+    // 8. Reset branding restores studio defaults
+    const resetBrandRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'update-branding', auctionId: aucId, reset: true }
+      }),
+      resetBrandRes
+    );
+    assert.equal(resetBrandRes.statusCode, 200);
+    assert.equal(resetBrandRes.body.auction.config.branding.cplLogoUrl, '');
+    assert.equal(resetBrandRes.body.auction.config.branding.themePrimary, '#f59e0b');
+    assert.equal(resetBrandRes.body.auction.config.branding.themeSecondary, '#22d3ee');
+    assert.equal(resetBrandRes.body.auction.config.branding.themeBgHex, '#06080d');
+    assert.equal(resetBrandRes.body.auction.config.branding.useLogoBackdrop, true);
+  } finally {
+    mem.restore();
+  }
+});

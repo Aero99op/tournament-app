@@ -36,7 +36,9 @@ import {
   placeTeamBid,
   getEffectivePlayerBasePrice,
   sanitizeAuctionForClient,
-  sanitizePlayerPhoto
+  sanitizePlayerPhoto,
+  sanitizeLogoImage,
+  normalizeBranding
 } from './_lib/auction-engine.js';
 
 const PEER_ID_RE = /^vp_[a-f0-9]{10,24}$/;
@@ -967,7 +969,20 @@ export default async function handler(req, res) {
       }
 
       const prevPurse = Number(auction.config?.purseCap) || 60000;
-      const nextConfig = body.useCplPreset ? { ...CPL_PRESET_CONFIG } : normalizeConfig(body.config || auction.config);
+      const prevBranding = normalizeBranding(auction.config?.branding || {});
+      let nextBranding = prevBranding;
+      if (body.config && body.config.branding !== undefined) {
+        const bIn = body.config.branding || {};
+        if (bIn.cplLogoUrl !== undefined) {
+          const chk = sanitizeLogoImage(bIn.cplLogoUrl, 'CPL Official Logo');
+          if (!chk.ok) return res.status(400).json({ error: chk.error });
+          nextBranding = normalizeBranding({ ...prevBranding, ...bIn, cplLogoUrl: chk.value });
+        } else {
+          nextBranding = normalizeBranding({ ...prevBranding, ...bIn });
+        }
+      }
+      const baseNextConfig = body.useCplPreset ? { ...CPL_PRESET_CONFIG } : normalizeConfig(body.config || auction.config);
+      const nextConfig = { ...baseNextConfig, branding: nextBranding };
       auction.config = nextConfig;
 
       // Sync unassigned/fresh team purses & RTM cards if requested or while in SETUP
@@ -996,6 +1011,34 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
+    // 8b. Update CPL Official Logo & Auto-Matched Arena Theme Branding
+    if (action === 'update-branding') {
+      const prevBranding = normalizeBranding(auction.config?.branding || {});
+      let nextBranding;
+      if (body.reset === true) {
+        nextBranding = normalizeBranding({});
+      } else {
+        let nextLogo = prevBranding.cplLogoUrl;
+        if (body.cplLogoUrl !== undefined) {
+          const chk = sanitizeLogoImage(body.cplLogoUrl, 'CPL Official Logo');
+          if (!chk.ok) return res.status(400).json({ error: chk.error });
+          nextLogo = chk.value;
+        }
+        nextBranding = normalizeBranding({
+          cplLogoUrl: nextLogo,
+          themePrimary: body.themePrimary !== undefined ? body.themePrimary : prevBranding.themePrimary,
+          themeSecondary: body.themeSecondary !== undefined ? body.themeSecondary : prevBranding.themeSecondary,
+          themeBgHex: body.themeBgHex !== undefined ? body.themeBgHex : prevBranding.themeBgHex,
+          useLogoBackdrop: body.useLogoBackdrop !== undefined ? body.useLogoBackdrop : prevBranding.useLogoBackdrop
+        });
+      }
+
+      const curCfg = normalizeConfig(auction.config);
+      auction.config = { ...curCfg, branding: nextBranding };
+      auction = await persistAuction(auction, supabaseKey);
+      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
     // 9. Create / Edit Franchise Team & Owner Password
     if (action === 'upsert-team') {
       const name = sanitizeText(body.name, 40);
@@ -1009,6 +1052,15 @@ export default async function handler(req, res) {
       const tag = sanitizeText(body.tag || name.slice(0, 4).toUpperCase(), 8).toUpperCase();
       const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? String(body.color) : '#22d3ee';
       const ownerPasswordRaw = String(body.ownerPassword || '');
+
+      let hasLogoField = false;
+      let parsedLogoUrl = '';
+      if (body.logoUrl !== undefined) {
+        hasLogoField = true;
+        const logoCheck = sanitizeLogoImage(body.logoUrl, 'Team logo');
+        if (!logoCheck.ok) return res.status(400).json({ error: logoCheck.error });
+        parsedLogoUrl = logoCheck.value;
+      }
 
       let hasAllowedBuysField = false;
       let parsedAllowedBuys = null;
@@ -1030,6 +1082,9 @@ export default async function handler(req, res) {
         existing.name = name;
         existing.tag = tag;
         existing.color = color;
+        if (hasLogoField) {
+          existing.logoUrl = parsedLogoUrl;
+        }
         if (hasAllowedBuysField) {
           existing.allowedBuys = parsedAllowedBuys;
         }
@@ -1067,6 +1122,7 @@ export default async function handler(req, res) {
           name,
           tag,
           color,
+          logoUrl: hasLogoField ? parsedLogoUrl : '',
           allowedBuys: hasAllowedBuysField ? parsedAllowedBuys : null,
           purseTotal,
           purseRemaining: purseTotal,

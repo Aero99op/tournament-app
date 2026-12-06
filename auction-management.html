@@ -15,8 +15,9 @@
   <!-- MANAGEMENT COMMAND HEADER -->
   <header class="auc-header">
     <div class="auc-header-left">
-      <div class="auc-brand-crest">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
+      <div class="auc-brand-crest" id="auc-brand-crest">
+        <img id="auc-brand-logo-img" class="auc-brand-logo-img" src="" alt="CPL Logo" style="display:none;">
+        <svg id="auc-brand-crest-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
       </div>
       <div>
         <div class="auc-brand-title" id="auc-header-title">VORTEX MANAGEMENT</div>
@@ -149,13 +150,20 @@
               </div>
             </div>
 
+            <div class="auc-stage-watermark" id="auc-stage-watermark" aria-hidden="true">
+              <img id="auc-stage-watermark-img" src="" alt="" style="display:none;">
+            </div>
+
             <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
 
             <div class="auc-center-pedestal" id="auc-center-pedestal">
               <div class="auc-table-felt-rim">
                 <div class="auc-spotlight" id="auc-player-spotlight">
                   <div class="auc-spotlight-idle" id="auc-spotlight-idle">
-                    <div class="auc-pedestal-emblem">AUCTION TABLE</div>
+                    <div class="auc-pedestal-emblem" id="auc-pedestal-emblem">
+                      <img id="auc-pedestal-logo-img" class="auc-pedestal-logo-img" src="" alt="" style="display:none;">
+                      <span id="auc-pedestal-emblem-text">AUCTION TABLE</span>
+                    </div>
                     <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
                     <p id="auc-idle-sub">Use Live Hammer below to present the next player.</p>
                   </div>
@@ -257,9 +265,12 @@
           <!-- MANAGEMENT OVERRIDE BIDDER -->
           <div class="auc-owner-deck" id="auc-owner-deck" style="display:none;">
             <div class="auc-owner-deck-header">
-              <div>
-                <span class="auc-owner-kicker" id="auc-deck-kicker">MANAGEMENT OVERRIDE BIDDER</span>
-                <h3 id="auc-deck-team-name">Select Team</h3>
+              <div class="auc-deck-team-head">
+                <img id="auc-deck-team-logo" class="auc-deck-team-logo" src="" alt="" style="display:none;">
+                <div>
+                  <span class="auc-owner-kicker" id="auc-deck-kicker">MANAGEMENT OVERRIDE BIDDER</span>
+                  <h3 id="auc-deck-team-name">Select Team</h3>
+                </div>
               </div>
               <div class="auc-mgmt-bid-picker" id="auc-mgmt-bid-picker" style="display:none;">
                 <label for="auc-mgmt-team-select">Bid As Team:</label>
@@ -336,6 +347,7 @@
             <button type="button" class="auc-tab-btn active" data-mgmt-tab="tab-mgmt-hammer">Live Hammer</button>
             <button type="button" class="auc-tab-btn" data-mgmt-tab="tab-mgmt-teams">Teams &amp; Passwords</button>
             <button type="button" class="auc-tab-btn" data-mgmt-tab="tab-mgmt-pool">Player Pool</button>
+            <button type="button" class="auc-tab-btn" data-mgmt-tab="tab-mgmt-branding">Branding &amp; CPL Logo</button>
             <button type="button" class="auc-tab-btn" data-mgmt-tab="tab-mgmt-rules">Rules &amp; Pricing</button>
           </div>
         </div>
@@ -396,6 +408,14 @@
               <div>
                 <label class="auc-label" for="mgmt-team-allowed-buys">Allowed Players to Buy</label>
                 <input type="number" class="auc-input" id="mgmt-team-allowed-buys" min="0" max="30" placeholder="Auto (e.g. 3 → starts 1/4)">
+              </div>
+            </div>
+            <div style="margin-top:10px;">
+              <label class="auc-label" for="mgmt-team-logo">Team Custom Logo (PNG / JPEG / WebP, Optional)</label>
+              <div class="auc-upload-row">
+                <input type="file" class="auc-input" id="mgmt-team-logo" accept="image/png,image/jpeg,image/webp">
+                <img id="mgmt-team-logo-preview" class="auc-upload-thumb auc-logo-preview-thumb" src="" alt="Team logo preview" style="display:none;">
+                <button type="button" class="auc-btn-ghost" id="btn-mgmt-team-logo-clear" style="display:none;">Clear Logo</button>
               </div>
             </div>
             <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -479,6 +499,79 @@
               <div style="margin-top:10px; display:flex; justify-content:flex-end;">
                 <button type="button" class="auc-btn-outline" id="btn-mgmt-import-bulk">Import Bulk Players</button>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="auc-mgmt-tab-panel" id="tab-mgmt-branding">
+          <div class="auc-form-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+              <div>
+                <h4>CPL Official Icon Logo &amp; Auto-Matched Arena Background</h4>
+                <p class="auc-help-txt" style="margin-bottom:0;">Upload the official CPL icon logo once. Dominant colors are extracted automatically to style the header crest, round table watermark, favicon, and studio arena background across all portals.</p>
+              </div>
+              <div class="auc-form-end-actions">
+                <button type="button" class="auc-btn-outline" id="btn-mgmt-reextract-theme">Auto-Match from Logo</button>
+                <button type="button" class="auc-btn-danger-sm" id="btn-mgmt-reset-branding">Reset Default Theme</button>
+              </div>
+            </div>
+
+            <div class="auc-two-col">
+              <div>
+                <label class="auc-label" for="mgmt-cpl-logo">CPL Official Icon Logo (PNG / JPEG / WebP)</label>
+                <div class="auc-upload-row">
+                  <input type="file" class="auc-input" id="mgmt-cpl-logo" accept="image/png,image/jpeg,image/webp">
+                  <img id="mgmt-cpl-logo-preview" class="auc-upload-thumb auc-logo-preview-thumb" src="" alt="CPL logo preview" style="display:none;">
+                  <button type="button" class="auc-btn-ghost" id="btn-mgmt-cpl-logo-clear" style="display:none;">Remove Logo</button>
+                </div>
+                <p class="auc-help-txt" id="mgmt-cpl-palette-status" style="margin-top:8px;">Upload a CPL logo image to auto-extract its color palette.</p>
+
+                <div class="auc-form-row-3" style="margin-top:12px;">
+                  <div>
+                    <label class="auc-label" for="mgmt-theme-primary">Primary Glow Color</label>
+                    <input type="color" class="auc-input auc-color-input" id="mgmt-theme-primary" value="#f59e0b">
+                  </div>
+                  <div>
+                    <label class="auc-label" for="mgmt-theme-secondary">Secondary Accent</label>
+                    <input type="color" class="auc-input auc-color-input" id="mgmt-theme-secondary" value="#22d3ee">
+                  </div>
+                  <div>
+                    <label class="auc-label" for="mgmt-theme-bg">Studio Base Background</label>
+                    <input type="color" class="auc-input auc-color-input" id="mgmt-theme-bg" value="#06080d">
+                  </div>
+                </div>
+
+                <label class="auc-check-label" style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:12px; color:#cbd5e1; cursor:pointer;">
+                  <input type="checkbox" id="mgmt-theme-logo-backdrop" checked>
+                  Show subtle CPL logo watermark &amp; emblem backdrop on center stage
+                </label>
+              </div>
+
+              <div>
+                <label class="auc-label">Live Arena Theme Preview</label>
+                <div class="auc-branding-preview-card" id="mgmt-branding-preview-card">
+                  <div class="auc-branding-preview-glow"></div>
+                  <div class="auc-branding-preview-inner">
+                    <div class="auc-branding-preview-crest">
+                      <img id="mgmt-branding-preview-img" src="" alt="" style="display:none;">
+                      <span id="mgmt-branding-preview-fallback">CPL</span>
+                    </div>
+                    <div>
+                      <strong id="mgmt-branding-preview-title">CPL STUDIO ARENA</strong>
+                      <span id="mgmt-branding-preview-sub">Live broadcast spotlight, table rim &amp; backdrop synced</span>
+                    </div>
+                  </div>
+                  <div class="auc-branding-swatches">
+                    <span class="auc-swatch-chip" id="mgmt-swatch-primary">Primary</span>
+                    <span class="auc-swatch-chip" id="mgmt-swatch-secondary">Accent</span>
+                    <span class="auc-swatch-chip" id="mgmt-swatch-bg">Backdrop</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-top:14px; display:flex; justify-content:flex-end;">
+              <button type="button" class="auc-btn-emerald" id="btn-mgmt-save-branding">Save &amp; Sync Branding Across All Portals</button>
             </div>
           </div>
         </div>

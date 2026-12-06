@@ -15,8 +15,9 @@
   <!-- AUDIENCE BROADCAST HEADER (READ-ONLY SPECTATOR PORTAL) -->
   <header class="auc-header">
     <div class="auc-header-left">
-      <div class="auc-brand-crest">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
+      <div class="auc-brand-crest" id="auc-brand-crest">
+        <img id="auc-brand-logo-img" class="auc-brand-logo-img" src="" alt="CPL Official Logo" style="display:none;">
+        <svg id="auc-brand-crest-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
       </div>
       <div>
         <div class="auc-brand-title" id="auc-header-title">VORTEX MEGA AUCTION</div>
@@ -94,13 +95,20 @@
               </div>
             </div>
 
+            <div class="auc-stage-watermark" id="auc-stage-watermark" aria-hidden="true">
+              <img id="auc-stage-watermark-img" src="" alt="" style="display:none;">
+            </div>
+
             <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
 
             <div class="auc-center-pedestal" id="auc-center-pedestal">
               <div class="auc-table-felt-rim">
                 <div class="auc-spotlight" id="auc-player-spotlight">
                   <div class="auc-spotlight-idle" id="auc-spotlight-idle">
-                    <div class="auc-pedestal-emblem">AUCTION TABLE</div>
+                    <div class="auc-pedestal-emblem" id="auc-pedestal-emblem">
+                      <img id="auc-pedestal-logo-img" class="auc-pedestal-logo-img" src="" alt="" style="display:none;">
+                      <span id="auc-pedestal-emblem-text">AUCTION TABLE</span>
+                    </div>
                     <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
                     <p id="auc-idle-sub">Organizers have not presented the next player yet.</p>
                   </div>

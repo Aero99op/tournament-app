@@ -24,6 +24,46 @@ export const CPL_PRESET_CONFIG = {
   ]
 };
 
+export const DEFAULT_BRANDING = {
+  cplLogoUrl: '',
+  themePrimary: '#f59e0b',
+  themeSecondary: '#22d3ee',
+  themeBgHex: '#06080d',
+  useLogoBackdrop: true
+};
+
+export function sanitizeLogoImage(raw, label = 'Logo') {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: '' };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: `Invalid ${label.toLowerCase()} image format.` };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: '' };
+  }
+  if (!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) || trimmed.length > 160000) {
+    return {
+      ok: false,
+      error: `${label} must be a PNG, JPEG, or WebP image under 120 KB.`
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export function normalizeBranding(raw = {}) {
+  const safeHex = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : fb);
+  const logoChk = sanitizeLogoImage(raw?.cplLogoUrl, 'CPL Official Logo');
+  return {
+    cplLogoUrl: logoChk.ok ? logoChk.value : '',
+    themePrimary: safeHex(raw?.themePrimary, DEFAULT_BRANDING.themePrimary),
+    themeSecondary: safeHex(raw?.themeSecondary, DEFAULT_BRANDING.themeSecondary),
+    themeBgHex: safeHex(raw?.themeBgHex, DEFAULT_BRANDING.themeBgHex),
+    useLogoBackdrop: raw?.useLogoBackdrop !== false
+  };
+}
+
 export function hashAuctionSecret(plainText) {
   const raw = String(plainText || '');
   if (!raw) return '';
@@ -110,7 +150,8 @@ export function normalizeConfig(raw = {}) {
     lotDurationSec,
     bidIncrementResetSec: lotDurationSec,
     timerResetMode: 'full_lot',
-    bidSlabs
+    bidSlabs,
+    branding: normalizeBranding(raw.branding || {})
   };
 }
 
@@ -536,6 +577,7 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
       name: t.name,
       tag: t.tag || t.name.slice(0, 4).toUpperCase(),
       color: t.color || '#22d3ee',
+      logoUrl: typeof t.logoUrl === 'string' ? t.logoUrl : '',
       purseTotal: Number(t.purseTotal) || config.purseCap,
       purseRemaining: metrics.purseRemaining,
       rtmCardsRemaining: metrics.rtmCardsRemaining,

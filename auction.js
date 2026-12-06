@@ -47,9 +47,13 @@
     return Date.now() + serverClockOffsetMs;
   }
 
-  // Player Photo Upload State
+  // Player & Branding Image Upload State
   let pendingAddPlayerPhoto = '';
   let pendingEditPlayerPhoto = null;
+  let pendingTeamLogo = null;
+  let pendingCplLogo = null;
+  let brandingFormPopulatedSig = '';
+  let appliedBrandingSig = '';
 
   // Live Voice Room (WebRTC Mesh) State
   let voiceJoined = false;
@@ -371,6 +375,357 @@
       throw new Error('Compressed image still exceeded upload size limit. Please pick a simpler image.');
     }
     return best;
+  }
+
+  function normalizeBrandHex(raw, fallback) {
+    const s = String(raw || '').trim();
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : fallback;
+  }
+
+  function hexToRgbTriplet(hex, fallback = '245, 158, 11') {
+    const clean = normalizeBrandHex(hex, '');
+    if (!clean) return fallback;
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    return `${r}, ${g}, ${b}`;
+  }
+
+  function rgbToHex(r, g, b) {
+    const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    return '#' + [clampByte(r), clampByte(g), clampByte(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function compressLogoToDataUrl(file, maxDim = 220) {
+    if (!file) return '';
+    const mime = String(file.type || '').toLowerCase();
+    if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
+      throw new Error('Please upload a PNG, JPEG, or WebP logo file (SVG is not allowed).');
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      throw new Error('Logo file is too large. Please pick an image under 12MB.');
+    }
+
+    const sourceDataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read logo file.'));
+      reader.readAsDataURL(file);
+    });
+
+    const img = await new Promise((resolve, reject) => {
+      const imageEl = new Image();
+      imageEl.onload = () => resolve(imageEl);
+      imageEl.onerror = () => reject(new Error('Invalid or corrupt logo image.'));
+      imageEl.src = sourceDataUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Browser canvas is unavailable for logo processing.');
+
+    const encodeLogo = (cap, fmt, quality) => {
+      const scale = Math.min(1, cap / (img.naturalWidth || img.width || 1), cap / (img.naturalHeight || img.height || 1));
+      canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width || 1) * scale));
+      canvas.height = Math.max(1, Math.round((img.naturalHeight || img.height || 1) * scale));
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL(fmt, quality);
+    };
+
+    const dimSteps = [maxDim, 160, 128];
+    const qualitySteps = [0.9, 0.78, 0.64];
+    let best = '';
+    for (const dim of dimSteps) {
+      for (const q of qualitySteps) {
+        let candidate = encodeLogo(dim, 'image/webp', q);
+        if (!candidate.startsWith('data:image/webp')) {
+          candidate = encodeLogo(dim, 'image/png');
+        }
+        best = candidate;
+        if (best.length <= 150000) break;
+      }
+      if (best.length <= 150000) break;
+    }
+
+    if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(best) || best.length > 155000) {
+      throw new Error('Compressed logo still exceeded 150KB limit. Please pick a simpler icon.');
+    }
+    return best;
+  }
+
+  async function extractPaletteFromLogoDataUrl(dataUrl) {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+      return {
+        themePrimary: '#f59e0b',
+        themeSecondary: '#22d3ee',
+        themeBgHex: '#06080d',
+        note: 'Using default studio arena colors.'
+      };
+    }
+
+    const img = await new Promise((resolve, reject) => {
+      const imageEl = new Image();
+      imageEl.onload = () => resolve(imageEl);
+      imageEl.onerror = () => reject(new Error('Could not decode logo image for color extraction.'));
+      imageEl.src = dataUrl;
+    });
+
+    const sampleSize = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = sampleSize;
+    canvas.height = sampleSize;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      return {
+        themePrimary: '#f59e0b',
+        themeSecondary: '#22d3ee',
+        themeBgHex: '#06080d',
+        note: 'Canvas color sampling unavailable.'
+      };
+    }
+
+    ctx.clearRect(0, 0, sampleSize, sampleSize);
+    ctx.drawImage(img, 0, 0, sampleSize, sampleSize);
+    const data = ctx.getImageData(0, 0, sampleSize, sampleSize).data;
+
+    const vividBuckets = new Map();
+    const neutralBuckets = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a < 120) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      const key = `${r >> 4}_${g >> 4}_${b >> 4}`;
+      const isExtremeBW = (r > 242 && g > 242 && b > 242) || (r < 18 && g < 18 && b < 18);
+      const bucketMap = !isExtremeBW && sat >= 0.16 ? vividBuckets : neutralBuckets;
+      const prev = bucketMap.get(key) || { count: 0, rSum: 0, gSum: 0, bSum: 0, satSum: 0 };
+      prev.count += 1;
+      prev.rSum += r;
+      prev.gSum += g;
+      prev.bSum += b;
+      prev.satSum += sat;
+      bucketMap.set(key, prev);
+    }
+
+    const toEntries = (map) =>
+      Array.from(map.values())
+        .map((entry) => {
+          const r = entry.rSum / entry.count;
+          const g = entry.gSum / entry.count;
+          const b = entry.bSum / entry.count;
+          const avgSat = entry.satSum / entry.count;
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          const lumBoost = lum >= 0.25 && lum <= 0.85 ? 1.25 : 0.9;
+          const score = entry.count * (0.45 + avgSat * 2.2) * lumBoost;
+          return { r, g, b, avgSat, count: entry.count, score };
+        })
+        .sort((x, y) => y.score - x.score);
+
+    let sorted = toEntries(vividBuckets);
+    if (sorted.length === 0) {
+      sorted = toEntries(neutralBuckets);
+    }
+    if (sorted.length === 0) {
+      return {
+        themePrimary: '#f59e0b',
+        themeSecondary: '#22d3ee',
+        themeBgHex: '#06080d',
+        note: 'Logo pixels were transparent; using studio defaults.'
+      };
+    }
+
+    const primaryEntry = sorted[0];
+    let pr = primaryEntry.r;
+    let pg = primaryEntry.g;
+    let pb = primaryEntry.b;
+    const primaryLum = (0.299 * pr + 0.587 * pg + 0.114 * pb) / 255;
+    if (primaryLum < 0.28) {
+      const lift = 0.28 / Math.max(0.05, primaryLum);
+      pr = Math.min(245, pr * lift + 28);
+      pg = Math.min(245, pg * lift + 28);
+      pb = Math.min(245, pb * lift + 28);
+    }
+    const themePrimary = rgbToHex(pr, pg, pb);
+
+    let secondaryEntry = null;
+    for (let i = 1; i < sorted.length; i++) {
+      const cand = sorted[i];
+      const dist = Math.hypot(cand.r - primaryEntry.r, cand.g - primaryEntry.g, cand.b - primaryEntry.b);
+      if (dist >= 72) {
+        secondaryEntry = cand;
+        break;
+      }
+    }
+    let themeSecondary;
+    if (secondaryEntry) {
+      let sr = secondaryEntry.r;
+      let sg = secondaryEntry.g;
+      let sb = secondaryEntry.b;
+      const sLum = (0.299 * sr + 0.587 * sg + 0.114 * sb) / 255;
+      if (sLum < 0.28) {
+        const lift = 0.28 / Math.max(0.05, sLum);
+        sr = Math.min(245, sr * lift + 24);
+        sg = Math.min(245, sg * lift + 24);
+        sb = Math.min(245, sb * lift + 24);
+      }
+      themeSecondary = rgbToHex(sr, sg, sb);
+    } else {
+      // Crisp bright tint derived from primary when logo is monochromatic
+      themeSecondary = rgbToHex(
+        Math.min(255, Math.round(pr + (255 - pr) * 0.42)),
+        Math.min(255, Math.round(pg + (255 - pg) * 0.42)),
+        Math.min(255, Math.round(pb + (255 - pb) * 0.42))
+      );
+    }
+
+    // Dark obsidian studio backdrop tinted cleanly toward logo primary while guaranteeing AAA readability
+    const themeBgHex = rgbToHex(
+      Math.min(48, 7 + Math.round(primaryEntry.r * 0.14)),
+      Math.min(48, 9 + Math.round(primaryEntry.g * 0.12)),
+      Math.min(48, 15 + Math.round(primaryEntry.b * 0.14))
+    );
+
+    return {
+      themePrimary,
+      themeSecondary,
+      themeBgHex,
+      note: `Extracted Primary ${themePrimary.toUpperCase()} • Accent ${themeSecondary.toUpperCase()} • Backdrop ${themeBgHex.toUpperCase()}`
+    };
+  }
+
+  function updateDynamicFavicon(logoUrl) {
+    let iconLink = document.getElementById('auc-dynamic-favicon');
+    if (typeof logoUrl === 'string' && logoUrl.startsWith('data:image/')) {
+      if (!iconLink) {
+        iconLink = document.createElement('link');
+        iconLink.id = 'auc-dynamic-favicon';
+        iconLink.rel = 'icon';
+        document.head.appendChild(iconLink);
+      }
+      if (iconLink.getAttribute('href') !== logoUrl) {
+        iconLink.setAttribute('href', logoUrl);
+      }
+    } else if (iconLink) {
+      iconLink.remove();
+    }
+  }
+
+  function renderBrandingPreviewCard(branding) {
+    const b = branding || {};
+    const primary = normalizeBrandHex(b.themePrimary, '#f59e0b');
+    const secondary = normalizeBrandHex(b.themeSecondary, '#22d3ee');
+    const bgHex = normalizeBrandHex(b.themeBgHex, '#06080d');
+    const logoUrl = typeof b.cplLogoUrl === 'string' && b.cplLogoUrl.startsWith('data:image/') ? b.cplLogoUrl : '';
+    const card = document.getElementById('mgmt-branding-preview-card');
+    if (card) {
+      card.style.setProperty('--preview-primary-rgb', hexToRgbTriplet(primary, '245, 158, 11'));
+      card.style.setProperty('--preview-secondary-rgb', hexToRgbTriplet(secondary, '34, 211, 238'));
+      card.style.setProperty('--preview-bg-base', bgHex);
+      card.style.borderColor = `rgba(${hexToRgbTriplet(primary, '245, 158, 11')}, 0.45)`;
+    }
+    const imgEl = document.getElementById('mgmt-branding-preview-img');
+    const fallbackEl = document.getElementById('mgmt-branding-preview-fallback');
+    if (imgEl && fallbackEl) {
+      if (logoUrl) {
+        imgEl.src = logoUrl;
+        imgEl.style.display = 'block';
+        fallbackEl.style.display = 'none';
+      } else {
+        imgEl.removeAttribute('src');
+        imgEl.style.display = 'none';
+        fallbackEl.style.display = 'inline';
+      }
+    }
+    const swP = document.getElementById('mgmt-swatch-primary');
+    const swS = document.getElementById('mgmt-swatch-secondary');
+    const swB = document.getElementById('mgmt-swatch-bg');
+    if (swP) {
+      swP.textContent = `Primary ${primary.toUpperCase()}`;
+      swP.style.borderColor = primary;
+    }
+    if (swS) {
+      swS.textContent = `Accent ${secondary.toUpperCase()}`;
+      swS.style.borderColor = secondary;
+    }
+    if (swB) {
+      swB.textContent = `Backdrop ${bgHex.toUpperCase()}`;
+      swB.style.background = bgHex;
+    }
+  }
+
+  function applyAuctionBranding(overrideBranding = null) {
+    const raw = overrideBranding || currentAuction?.config?.branding || {};
+    const cplLogoUrl = typeof raw.cplLogoUrl === 'string' && raw.cplLogoUrl.startsWith('data:image/') ? raw.cplLogoUrl : '';
+    const themePrimary = normalizeBrandHex(raw.themePrimary, '#f59e0b');
+    const themeSecondary = normalizeBrandHex(raw.themeSecondary, '#22d3ee');
+    const themeBgHex = normalizeBrandHex(raw.themeBgHex, '#06080d');
+    const useLogoBackdrop = raw.useLogoBackdrop !== false;
+
+    const sig = `${cplLogoUrl.length}:${cplLogoUrl.slice(0, 48)}:${themePrimary}:${themeSecondary}:${themeBgHex}:${useLogoBackdrop}`;
+    if (sig !== appliedBrandingSig) {
+      appliedBrandingSig = sig;
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--brand-primary', themePrimary);
+      rootStyle.setProperty('--brand-primary-rgb', hexToRgbTriplet(themePrimary, '245, 158, 11'));
+      rootStyle.setProperty('--brand-secondary', themeSecondary);
+      rootStyle.setProperty('--brand-secondary-rgb', hexToRgbTriplet(themeSecondary, '34, 211, 238'));
+      rootStyle.setProperty('--brand-bg-base', themeBgHex);
+
+      document.body.classList.toggle('has-cpl-branding', Boolean(cplLogoUrl));
+
+      const crestImg = document.getElementById('auc-brand-logo-img');
+      const crestSvg = document.getElementById('auc-brand-crest-svg');
+      if (crestImg) {
+        if (cplLogoUrl) {
+          crestImg.src = cplLogoUrl;
+          crestImg.style.display = 'block';
+        } else {
+          crestImg.removeAttribute('src');
+          crestImg.style.display = 'none';
+        }
+      }
+      if (crestSvg) {
+        crestSvg.style.display = cplLogoUrl ? 'none' : 'block';
+      }
+
+      const showStageLogo = Boolean(cplLogoUrl && useLogoBackdrop);
+      const pedestalImg = document.getElementById('auc-pedestal-logo-img');
+      if (pedestalImg) {
+        if (showStageLogo) {
+          pedestalImg.src = cplLogoUrl;
+          pedestalImg.style.display = 'block';
+        } else {
+          pedestalImg.removeAttribute('src');
+          pedestalImg.style.display = 'none';
+        }
+      }
+
+      const watermarkImg = document.getElementById('auc-stage-watermark-img');
+      if (watermarkImg) {
+        if (showStageLogo) {
+          watermarkImg.src = cplLogoUrl;
+          watermarkImg.style.display = 'block';
+        } else {
+          watermarkImg.removeAttribute('src');
+          watermarkImg.style.display = 'none';
+        }
+      }
+
+      updateDynamicFavicon(cplLogoUrl);
+    }
+
+    renderBrandingPreviewCard({
+      cplLogoUrl,
+      themePrimary,
+      themeSecondary,
+      themeBgHex,
+      useLogoBackdrop
+    });
   }
 
   function generatePeerId() {
@@ -1262,11 +1617,16 @@
       const pursePct = Math.max(0, Math.min(100, Math.round((purseRem / purseCap) * 100)));
       const purseFillTone = pursePct <= 15 ? ' critical' : pursePct <= 35 ? ' low' : '';
 
+      const hasLogo = typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/');
       return `
         <div class="${cls}">
           <div class="auc-seat-top">
             <div class="auc-seat-tag-wrap">
-              <span class="auc-seat-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>
+              ${
+                hasLogo
+                  ? `<img class="auc-seat-logo" src="${escapeHtml(t.logoUrl)}" alt="${escapeHtml(t.tag)} logo">`
+                  : `<span class="auc-seat-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>`
+              }
               <span class="auc-seat-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
             </div>
             <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
@@ -1571,17 +1931,20 @@
       if (history.length === 0) {
         feedEl.innerHTML = '<div class="auc-muted-empty">No bids placed in this lot yet.</div>';
       } else {
+        const teamLogoById = new Map((currentAuction.teams || []).map((t) => [t.id, t.logoUrl || '']));
         feedEl.innerHTML = history
-          .map(
-            (b) => `
+          .map((b) => {
+            const feedLogo = teamLogoById.get(b.teamId) || '';
+            return `
           <div class="auc-bid-item" style="border-left-color:${escapeHtml(b.teamColor || '#22d3ee')};">
-            <div>
-              <strong>${escapeHtml(b.teamName)}</strong>
-              ${b.note ? `<span class="auc-pill-muted" style="margin-left:6px; font-size:10px;">${escapeHtml(b.note)}</span>` : ''}
+            <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+              ${feedLogo.startsWith('data:image/') ? `<img class="auc-feed-team-logo" src="${escapeHtml(feedLogo)}" alt="">` : ''}
+              <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(b.teamName)}</strong>
+              ${b.note ? `<span class="auc-pill-muted" style="margin-left:2px; font-size:10px; flex-shrink:0;">${escapeHtml(b.note)}</span>` : ''}
             </div>
             <strong>${fmtPts(b.amount)}</strong>
-          </div>`
-          )
+          </div>`;
+          })
           .join('');
       }
     }
@@ -1901,6 +2264,17 @@
     }
 
     const cfg = currentAuction.config || {};
+    const deckLogoEl = document.getElementById('auc-deck-team-logo');
+    if (deckLogoEl) {
+      if (typeof activeTeam.logoUrl === 'string' && activeTeam.logoUrl.startsWith('data:image/')) {
+        deckLogoEl.src = activeTeam.logoUrl;
+        deckLogoEl.alt = `${activeTeam.name} logo`;
+        deckLogoEl.style.display = 'block';
+      } else {
+        deckLogoEl.removeAttribute('src');
+        deckLogoEl.style.display = 'none';
+      }
+    }
     setElText('auc-deck-team-name', activeTeam.name);
     setElText('auc-deck-purse', fmtPts(activeTeam.purseRemaining));
     setElText('auc-deck-slots', `${activeTeam.filledSlots}/${cfg.squadSize} (${activeTeam.openSlots} OPEN)`);
@@ -2030,7 +2404,11 @@
           <div class="auc-team-card${isClaimed ? ' claimed' : ''}${isLeading ? ' leading' : ''}">
             <div class="auc-tc-head">
               <div class="auc-tc-name-wrap">
-                <span class="auc-tc-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>
+                ${
+                  typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/')
+                    ? `<img class="auc-tc-logo" src="${escapeHtml(t.logoUrl)}" alt="${escapeHtml(t.name)} logo">`
+                    : `<span class="auc-tc-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>`
+                }
                 <div>
                   <strong>${escapeHtml(t.name)}</strong>
                   <span class="auc-pill-muted" style="font-size:10px; margin-left:4px;">${escapeHtml(t.tag)}</span>
@@ -2178,9 +2556,16 @@
               .map(
                 (t) => `
               <div class="auc-mgmt-team-row">
-                <div>
-                  <strong>${escapeHtml(t.name)}</strong> (${escapeHtml(t.tag)})
-                  <div style="font-size:11px; color:#94a3b8;">Purse: ${fmtPts(t.purseRemaining)} &bull; Slots: ${t.filledSlots}/${cfg.squadSize} (${t.openSlots} buys left${t.preFilledSlots > 0 ? ` • ${t.preFilledSlots} Pre-Retained` : ''}) &bull; RTM: ${t.rtmCardsRemaining} &bull; ${t.hasOwnerPassword ? 'Password Protected' : 'No Password'}</div>
+                <div class="auc-mgmt-team-main">
+                  ${
+                    typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/')
+                      ? `<img class="auc-mgmt-team-logo" src="${escapeHtml(t.logoUrl)}" alt="${escapeHtml(t.tag)} logo">`
+                      : `<span class="auc-mgmt-team-dot" style="background:${escapeHtml(t.color || '#22d3ee')};"></span>`
+                  }
+                  <div>
+                    <strong>${escapeHtml(t.name)}</strong> (${escapeHtml(t.tag)})
+                    <div style="font-size:11px; color:#94a3b8;">Purse: ${fmtPts(t.purseRemaining)} &bull; Slots: ${t.filledSlots}/${cfg.squadSize} (${t.openSlots} buys left${t.preFilledSlots > 0 ? ` • ${t.preFilledSlots} Pre-Retained` : ''}) &bull; RTM: ${t.rtmCardsRemaining} &bull; ${t.hasOwnerPassword ? 'Password Protected' : 'No Password'}</div>
+                  </div>
                 </div>
                 <div style="display:flex; gap:6px;">
                   <button type="button" class="auc-btn-ghost" data-auc-action="edit-team" data-team-id="${escapeHtml(t.id)}">Edit</button>
@@ -2208,9 +2593,55 @@
         .map((s) => `${s.upTo}, ${s.increment}, ${s.label || ''}`)
         .join('\n'));
     }
+
+    // Populate Branding Form when switching auctions or after server branding save
+    const brandingTab = document.getElementById('tab-mgmt-branding');
+    const brandingData = cfg.branding || {};
+    if (brandingTab && brandingTab.dataset.auctionId !== currentAuction.id) {
+      delete brandingTab.dataset.dirty;
+      pendingCplLogo = null;
+      brandingTab.dataset.auctionId = currentAuction.id;
+      const cplInput = document.getElementById('mgmt-cpl-logo');
+      if (cplInput) cplInput.value = '';
+    }
+    const isDirtyBranding = brandingTab?.dataset.dirty === '1';
+    if (!isDirtyBranding && brandingFormPopulatedSig !== sig && document.activeElement?.closest('#tab-mgmt-branding') === null) {
+      brandingFormPopulatedSig = sig;
+      setElVal('mgmt-theme-primary', normalizeBrandHex(brandingData.themePrimary, '#f59e0b'));
+      setElVal('mgmt-theme-secondary', normalizeBrandHex(brandingData.themeSecondary, '#22d3ee'));
+      setElVal('mgmt-theme-bg', normalizeBrandHex(brandingData.themeBgHex, '#06080d'));
+      const bdCheck = document.getElementById('mgmt-theme-logo-backdrop');
+      if (bdCheck) bdCheck.checked = brandingData.useLogoBackdrop !== false;
+      setUploadPreview('mgmt-cpl-logo-preview', 'btn-mgmt-cpl-logo-clear', brandingData.cplLogoUrl || '');
+      const statusEl = document.getElementById('mgmt-cpl-palette-status');
+      if (statusEl) {
+        statusEl.textContent = brandingData.cplLogoUrl
+          ? `Active Theme: Primary ${normalizeBrandHex(brandingData.themePrimary, '#f59e0b').toUpperCase()} • Accent ${normalizeBrandHex(brandingData.themeSecondary, '#22d3ee').toUpperCase()} • Backdrop ${normalizeBrandHex(brandingData.themeBgHex, '#06080d').toUpperCase()}`
+          : 'Upload a CPL logo image to auto-extract its color palette.';
+      }
+      renderBrandingPreviewCard(brandingData);
+    }
+  }
+
+  function readBrandingFormDraft() {
+    const serverBranding = currentAuction?.config?.branding || {};
+    const activeLogo = pendingCplLogo !== null ? pendingCplLogo : (serverBranding.cplLogoUrl || '');
+    return {
+      cplLogoUrl: activeLogo,
+      themePrimary: normalizeBrandHex(document.getElementById('mgmt-theme-primary')?.value, serverBranding.themePrimary || '#f59e0b'),
+      themeSecondary: normalizeBrandHex(document.getElementById('mgmt-theme-secondary')?.value, serverBranding.themeSecondary || '#22d3ee'),
+      themeBgHex: normalizeBrandHex(document.getElementById('mgmt-theme-bg')?.value, serverBranding.themeBgHex || '#06080d'),
+      useLogoBackdrop: document.getElementById('mgmt-theme-logo-backdrop')?.checked !== false
+    };
   }
 
   function renderAll() {
+    const brandingTab = document.getElementById('tab-mgmt-branding');
+    if (PORTAL_MODE === 'management' && brandingTab?.dataset.dirty === '1' && brandingTab?.dataset.auctionId === currentAuction?.id) {
+      applyAuctionBranding(readBrandingFormDraft());
+    } else {
+      applyAuctionBranding();
+    }
     renderHeader();
     renderStageAndOwnerDeck();
     renderTableSeats();
@@ -2836,10 +3267,32 @@
     });
 
     // Save / Edit Team
+    document.getElementById('mgmt-team-logo')?.addEventListener('change', async (e) => {
+      const inputEl = e.target;
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      try {
+        pendingTeamLogo = await compressLogoToDataUrl(file, 220);
+        setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', pendingTeamLogo);
+      } catch (err) {
+        pendingTeamLogo = null;
+        if (inputEl) inputEl.value = '';
+        setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', '');
+        showToast(err?.message || 'Could not process team logo.', 'error');
+      }
+    });
+
+    document.getElementById('btn-mgmt-team-logo-clear')?.addEventListener('click', () => {
+      pendingTeamLogo = '';
+      const inputEl = document.getElementById('mgmt-team-logo');
+      if (inputEl) inputEl.value = '';
+      setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', '');
+    });
+
     document.getElementById('btn-mgmt-save-team')?.addEventListener('click', async () => {
       if (!currentAuction) return;
       try {
-        await apiPostAuction({
+        const teamPayload = {
           action: 'upsert-team',
           auctionId: currentAuction.id,
           teamId: document.getElementById('mgmt-team-edit-id')?.value || '',
@@ -2851,7 +3304,15 @@
           purseRemaining: document.getElementById('mgmt-team-purse-rem')?.value || '',
           rtmCardsRemaining: document.getElementById('mgmt-team-rtm')?.value || '',
           allowedBuys: document.getElementById('mgmt-team-allowed-buys')?.value ?? ''
-        });
+        };
+        if (pendingTeamLogo !== null) {
+          teamPayload.logoUrl = pendingTeamLogo;
+        }
+        await apiPostAuction(teamPayload);
+        pendingTeamLogo = null;
+        const logoInput = document.getElementById('mgmt-team-logo');
+        if (logoInput) logoInput.value = '';
+        setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', '');
         setElVal('mgmt-team-edit-id', '');
         setElVal('mgmt-team-name', '');
         setElVal('mgmt-team-tag', '');
@@ -2869,6 +3330,10 @@
     });
 
     document.getElementById('btn-mgmt-cancel-team')?.addEventListener('click', () => {
+      pendingTeamLogo = null;
+      const logoInput = document.getElementById('mgmt-team-logo');
+      if (logoInput) logoInput.value = '';
+      setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', '');
       setElVal('mgmt-team-edit-id', '');
       setElVal('mgmt-team-name', '');
       setElVal('mgmt-team-tag', '');
@@ -2888,6 +3353,10 @@
       if (act === 'edit-team') {
         const tm = (currentAuction.teams || []).find((t) => t.id === tid);
         if (!tm) return;
+        pendingTeamLogo = null;
+        const logoInput = document.getElementById('mgmt-team-logo');
+        if (logoInput) logoInput.value = '';
+        setUploadPreview('mgmt-team-logo-preview', 'btn-mgmt-team-logo-clear', tm.logoUrl || '');
         setElVal('mgmt-team-edit-id', tm.id);
         setElVal('mgmt-team-name', tm.name || '');
         setElVal('mgmt-team-tag', tm.tag || '');
@@ -3116,6 +3585,135 @@
         rulesFormPopulatedId = '';
         renderAll();
         showToast('Auction pricing & rules saved.', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    // Branding, CPL Official Logo Upload & Auto-Matched Arena Theme
+    const markBrandingDirtyAndPreview = () => {
+      const brandingTab = document.getElementById('tab-mgmt-branding');
+      if (brandingTab) {
+        brandingTab.dataset.dirty = '1';
+        if (currentAuction?.id) {
+          brandingTab.dataset.auctionId = currentAuction.id;
+        }
+      }
+      const draft = readBrandingFormDraft();
+      const statusEl = document.getElementById('mgmt-cpl-palette-status');
+      if (statusEl && draft) {
+        statusEl.textContent = `Previewing: Primary ${draft.themePrimary.toUpperCase()} • Accent ${draft.themeSecondary.toUpperCase()} • Backdrop ${draft.themeBgHex.toUpperCase()}`;
+      }
+      applyAuctionBranding(draft);
+    };
+
+    const runPaletteExtractionAndApply = async (logoUrl) => {
+      if (!logoUrl) {
+        showToast('Upload a CPL official icon logo first to auto-match colors.', 'error');
+        return;
+      }
+      const palette = await extractPaletteFromLogoDataUrl(logoUrl);
+      setElVal('mgmt-theme-primary', palette.themePrimary);
+      setElVal('mgmt-theme-secondary', palette.themeSecondary);
+      setElVal('mgmt-theme-bg', palette.themeBgHex);
+      const brandingTab = document.getElementById('tab-mgmt-branding');
+      if (brandingTab) {
+        brandingTab.dataset.dirty = '1';
+        if (currentAuction?.id) {
+          brandingTab.dataset.auctionId = currentAuction.id;
+        }
+      }
+      const statusEl = document.getElementById('mgmt-cpl-palette-status');
+      if (statusEl) {
+        statusEl.textContent = palette.note;
+      }
+      applyAuctionBranding(readBrandingFormDraft());
+    };
+
+    document.getElementById('mgmt-cpl-logo')?.addEventListener('change', async (e) => {
+      const inputEl = e.target;
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      try {
+        pendingCplLogo = await compressLogoToDataUrl(file, 240);
+        setUploadPreview('mgmt-cpl-logo-preview', 'btn-mgmt-cpl-logo-clear', pendingCplLogo);
+        await runPaletteExtractionAndApply(pendingCplLogo);
+        showToast('CPL logo loaded & arena theme auto-matched! Click Save to sync all portals.', 'info');
+      } catch (err) {
+        pendingCplLogo = null;
+        if (inputEl) inputEl.value = '';
+        setUploadPreview('mgmt-cpl-logo-preview', 'btn-mgmt-cpl-logo-clear', currentAuction?.config?.branding?.cplLogoUrl || '');
+        showToast(err?.message || 'Could not process CPL logo.', 'error');
+      }
+    });
+
+    document.getElementById('btn-mgmt-cpl-logo-clear')?.addEventListener('click', () => {
+      pendingCplLogo = '';
+      const inputEl = document.getElementById('mgmt-cpl-logo');
+      if (inputEl) inputEl.value = '';
+      setUploadPreview('mgmt-cpl-logo-preview', 'btn-mgmt-cpl-logo-clear', '');
+      markBrandingDirtyAndPreview();
+    });
+
+    document.getElementById('btn-mgmt-reextract-theme')?.addEventListener('click', async () => {
+      try {
+        const activeLogo = pendingCplLogo !== null ? pendingCplLogo : (currentAuction?.config?.branding?.cplLogoUrl || '');
+        await runPaletteExtractionAndApply(activeLogo);
+        showToast('Arena palette re-matched from CPL logo colors!', 'success');
+      } catch (err) {
+        showToast(err?.message || 'Could not extract colors from logo.', 'error');
+      }
+    });
+
+    ['mgmt-theme-primary', 'mgmt-theme-secondary', 'mgmt-theme-bg'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('input', markBrandingDirtyAndPreview);
+    });
+    document.getElementById('mgmt-theme-logo-backdrop')?.addEventListener('change', markBrandingDirtyAndPreview);
+
+    document.getElementById('btn-mgmt-save-branding')?.addEventListener('click', async () => {
+      if (!currentAuction) return;
+      try {
+        const draft = readBrandingFormDraft();
+        await apiPostAuction({
+          action: 'update-branding',
+          auctionId: currentAuction.id,
+          cplLogoUrl: pendingCplLogo !== null ? pendingCplLogo : draft.cplLogoUrl,
+          themePrimary: draft.themePrimary,
+          themeSecondary: draft.themeSecondary,
+          themeBgHex: draft.themeBgHex,
+          useLogoBackdrop: draft.useLogoBackdrop
+        });
+        pendingCplLogo = null;
+        const inputEl = document.getElementById('mgmt-cpl-logo');
+        if (inputEl) inputEl.value = '';
+        const brandingTab = document.getElementById('tab-mgmt-branding');
+        if (brandingTab) delete brandingTab.dataset.dirty;
+        brandingFormPopulatedSig = '';
+        appliedBrandingSig = '';
+        renderAll();
+        showToast('CPL branding & arena theme synced across all portals!', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-mgmt-reset-branding')?.addEventListener('click', async () => {
+      if (!currentAuction) return;
+      try {
+        await apiPostAuction({
+          action: 'update-branding',
+          auctionId: currentAuction.id,
+          reset: true
+        });
+        pendingCplLogo = null;
+        const inputEl = document.getElementById('mgmt-cpl-logo');
+        if (inputEl) inputEl.value = '';
+        const brandingTab = document.getElementById('tab-mgmt-branding');
+        if (brandingTab) delete brandingTab.dataset.dirty;
+        brandingFormPopulatedSig = '';
+        appliedBrandingSig = '';
+        renderAll();
+        showToast('Branding reset to default Vortex Arena theme.', 'info');
       } catch (err) {
         showToast(err.message, 'error');
       }

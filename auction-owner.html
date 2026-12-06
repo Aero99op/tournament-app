@@ -15,8 +15,9 @@
   <!-- FRANCHISE OWNER PORTAL HEADER (NO MANAGEMENT CONTROLS HERE) -->
   <header class="auc-header">
     <div class="auc-header-left">
-      <div class="auc-brand-crest">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <div class="auc-brand-crest" id="auc-brand-crest">
+        <img id="auc-brand-logo-img" class="auc-brand-logo-img" src="" alt="CPL Official Logo" style="display:none;">
+        <svg id="auc-brand-crest-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
       </div>
       <div>
         <div class="auc-brand-title" id="auc-header-title">VORTEX OWNER CONSOLE</div>
@@ -112,13 +113,20 @@
               </div>
             </div>
 
+            <div class="auc-stage-watermark" id="auc-stage-watermark" aria-hidden="true">
+              <img id="auc-stage-watermark-img" src="" alt="" style="display:none;">
+            </div>
+
             <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
 
             <div class="auc-center-pedestal" id="auc-center-pedestal">
               <div class="auc-table-felt-rim">
                 <div class="auc-spotlight" id="auc-player-spotlight">
                   <div class="auc-spotlight-idle" id="auc-spotlight-idle">
-                    <div class="auc-pedestal-emblem">AUCTION TABLE</div>
+                    <div class="auc-pedestal-emblem" id="auc-pedestal-emblem">
+                      <img id="auc-pedestal-logo-img" class="auc-pedestal-logo-img" src="" alt="" style="display:none;">
+                      <span id="auc-pedestal-emblem-text">AUCTION TABLE</span>
+                    </div>
                     <h2 id="auc-idle-heading">Waiting on the Bidding Table</h2>
                     <p id="auc-idle-sub">Management has not presented the next player yet.</p>
                   </div>
@@ -229,9 +237,12 @@
 
             <div id="auc-owner-claimed-controls" style="display:none;">
               <div class="auc-owner-deck-header">
-                <div>
-                  <span class="auc-owner-kicker" id="auc-deck-kicker">VERIFIED TEAM OWNER CONSOLE</span>
-                  <h3 id="auc-deck-team-name">Your Team</h3>
+                <div class="auc-deck-team-head">
+                  <img id="auc-deck-team-logo" class="auc-deck-team-logo" src="" alt="" style="display:none;">
+                  <div>
+                    <span class="auc-owner-kicker" id="auc-deck-kicker">VERIFIED TEAM OWNER CONSOLE</span>
+                    <h3 id="auc-deck-team-name">Your Team</h3>
+                  </div>
                 </div>
               </div>
 
