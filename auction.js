@@ -491,25 +491,58 @@
 
     const vividBuckets = new Map();
     const neutralBuckets = new Map();
+    let totalOpaque = 0;
+    let totalVivid = 0;
     for (let i = 0; i < data.length; i += 4) {
       const a = data[i + 3];
       if (a < 120) continue;
+      totalOpaque += 1;
       const r = data[i];
       const g = data[i + 1];
       const b = data[i + 2];
       const maxC = Math.max(r, g, b);
       const minC = Math.min(r, g, b);
-      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      const chroma = maxC - minC;
+      const sat = maxC > 0 ? chroma / maxC : 0;
       const key = `${r >> 4}_${g >> 4}_${b >> 4}`;
-      const isExtremeBW = (r > 242 && g > 242 && b > 242) || (r < 18 && g < 18 && b < 18);
-      const bucketMap = !isExtremeBW && sat >= 0.16 ? vividBuckets : neutralBuckets;
-      const prev = bucketMap.get(key) || { count: 0, rSum: 0, gSum: 0, bSum: 0, satSum: 0 };
-      prev.count += 1;
-      prev.rSum += r;
-      prev.gSum += g;
-      prev.bSum += b;
-      prev.satSum += sat;
-      bucketMap.set(key, prev);
+      const isExtremeBW = (r > 245 && g > 245 && b > 245) || (r < 18 && g < 18 && b < 18);
+      if (!isExtremeBW && sat >= 0.22 && chroma >= 24) {
+        totalVivid += 1;
+        const prev = vividBuckets.get(key) || { count: 0, rSum: 0, gSum: 0, bSum: 0, satSum: 0 };
+        prev.count += 1;
+        prev.rSum += r;
+        prev.gSum += g;
+        prev.bSum += b;
+        prev.satSum += sat;
+        vividBuckets.set(key, prev);
+      } else {
+        const prev = neutralBuckets.get(key) || { count: 0, rSum: 0, gSum: 0, bSum: 0, satSum: 0 };
+        prev.count += 1;
+        prev.rSum += r;
+        prev.gSum += g;
+        prev.bSum += b;
+        prev.satSum += sat;
+        neutralBuckets.set(key, prev);
+      }
+    }
+
+    if (totalOpaque === 0) {
+      return {
+        themePrimary: '#f59e0b',
+        themeSecondary: '#22d3ee',
+        themeBgHex: '#06080d',
+        note: 'Logo pixels were transparent; using studio defaults.'
+      };
+    }
+
+    const hasColorfulPixels = vividBuckets.size > 0 && totalVivid >= Math.max(12, Math.round(totalOpaque * 0.025));
+    if (!hasColorfulPixels) {
+      return {
+        themePrimary: '#e2e8f0',
+        themeSecondary: '#94a3b8',
+        themeBgHex: '#1b202b',
+        note: 'Monochrome / metallic CPL logo detected • Applied Platinum Slate Studio Theme (adjust colors below anytime)'
+      };
     }
 
     const toEntries = (map) =>
@@ -526,26 +559,14 @@
         })
         .sort((x, y) => y.score - x.score);
 
-    let sorted = toEntries(vividBuckets);
-    if (sorted.length === 0) {
-      sorted = toEntries(neutralBuckets);
-    }
-    if (sorted.length === 0) {
-      return {
-        themePrimary: '#f59e0b',
-        themeSecondary: '#22d3ee',
-        themeBgHex: '#06080d',
-        note: 'Logo pixels were transparent; using studio defaults.'
-      };
-    }
-
+    const sorted = toEntries(vividBuckets);
     const primaryEntry = sorted[0];
     let pr = primaryEntry.r;
     let pg = primaryEntry.g;
     let pb = primaryEntry.b;
     const primaryLum = (0.299 * pr + 0.587 * pg + 0.114 * pb) / 255;
-    if (primaryLum < 0.28) {
-      const lift = 0.28 / Math.max(0.05, primaryLum);
+    if (primaryLum < 0.30) {
+      const lift = 0.30 / Math.max(0.05, primaryLum);
       pr = Math.min(245, pr * lift + 28);
       pg = Math.min(245, pg * lift + 28);
       pb = Math.min(245, pb * lift + 28);
@@ -556,7 +577,7 @@
     for (let i = 1; i < sorted.length; i++) {
       const cand = sorted[i];
       const dist = Math.hypot(cand.r - primaryEntry.r, cand.g - primaryEntry.g, cand.b - primaryEntry.b);
-      if (dist >= 72) {
+      if (dist >= 68) {
         secondaryEntry = cand;
         break;
       }
@@ -575,7 +596,7 @@
       }
       themeSecondary = rgbToHex(sr, sg, sb);
     } else {
-      // Crisp bright tint derived from primary when logo is monochromatic
+      // Crisp bright tint derived from primary when logo uses one hue
       themeSecondary = rgbToHex(
         Math.min(255, Math.round(pr + (255 - pr) * 0.42)),
         Math.min(255, Math.round(pg + (255 - pg) * 0.42)),
@@ -583,11 +604,12 @@
       );
     }
 
-    // Dark obsidian studio backdrop tinted cleanly toward logo primary while guaranteeing AAA readability
+    // Richly hue-matched dark studio backdrop preserving >= 7:1 white-text contrast
+    const normMax = Math.max(1, primaryEntry.r, primaryEntry.g, primaryEntry.b);
     const themeBgHex = rgbToHex(
-      Math.min(48, 7 + Math.round(primaryEntry.r * 0.14)),
-      Math.min(48, 9 + Math.round(primaryEntry.g * 0.12)),
-      Math.min(48, 15 + Math.round(primaryEntry.b * 0.14))
+      Math.round(10 + (primaryEntry.r / normMax) * 58),
+      Math.round(10 + (primaryEntry.g / normMax) * 52),
+      Math.round(14 + (primaryEntry.b / normMax) * 58)
     );
 
     return {
@@ -675,8 +697,23 @@
       rootStyle.setProperty('--brand-secondary', themeSecondary);
       rootStyle.setProperty('--brand-secondary-rgb', hexToRgbTriplet(themeSecondary, '34, 211, 238'));
       rootStyle.setProperty('--brand-bg-base', themeBgHex);
+      rootStyle.setProperty('--brand-bg-rgb', hexToRgbTriplet(themeBgHex, '6, 8, 13'));
 
-      document.body.classList.toggle('has-cpl-branding', Boolean(cplLogoUrl));
+      const hasCustomTheme = Boolean(cplLogoUrl) || themePrimary !== '#f59e0b' || themeSecondary !== '#22d3ee' || themeBgHex !== '#06080d';
+      const showStageLogo = Boolean(cplLogoUrl && useLogoBackdrop);
+      document.body.classList.toggle('has-cpl-branding', hasCustomTheme);
+      document.body.classList.toggle('has-cpl-backdrop-img', showStageLogo);
+
+      const arenaBgImg = document.getElementById('auc-arena-bg-img');
+      if (arenaBgImg) {
+        if (showStageLogo) {
+          arenaBgImg.src = cplLogoUrl;
+          arenaBgImg.style.display = 'block';
+        } else {
+          arenaBgImg.removeAttribute('src');
+          arenaBgImg.style.display = 'none';
+        }
+      }
 
       const crestImg = document.getElementById('auc-brand-logo-img');
       const crestSvg = document.getElementById('auc-brand-crest-svg');
@@ -693,7 +730,6 @@
         crestSvg.style.display = cplLogoUrl ? 'none' : 'block';
       }
 
-      const showStageLogo = Boolean(cplLogoUrl && useLogoBackdrop);
       const pedestalImg = document.getElementById('auc-pedestal-logo-img');
       if (pedestalImg) {
         if (showStageLogo) {

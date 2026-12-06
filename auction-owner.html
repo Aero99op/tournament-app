@@ -12,6 +12,10 @@
 </head>
 
 <body data-portal="owner">
+  <div class="auc-arena-bg" id="auc-arena-bg" aria-hidden="true">
+    <img id="auc-arena-bg-img" class="auc-arena-bg-img" src="" alt="" style="display:none;">
+    <div class="auc-arena-bg-beams"></div>
+  </div>
   <!-- FRANCHISE OWNER PORTAL HEADER (NO MANAGEMENT CONTROLS HERE) -->
   <header class="auc-header">
     <div class="auc-header-left">
@@ -113,15 +117,14 @@
               </div>
             </div>
 
-            <div class="auc-stage-watermark" id="auc-stage-watermark" aria-hidden="true">
-              <img id="auc-stage-watermark-img" src="" alt="" style="display:none;">
-            </div>
-
             <div class="auc-table-seats auc-seats-left" id="auc-table-seats-left"></div>
 
             <div class="auc-center-pedestal" id="auc-center-pedestal">
               <div class="auc-table-felt-rim">
                 <div class="auc-spotlight" id="auc-player-spotlight">
+                  <div class="auc-stage-watermark" id="auc-stage-watermark" aria-hidden="true">
+                    <img id="auc-stage-watermark-img" src="" alt="" style="display:none;">
+                  </div>
                   <div class="auc-spotlight-idle" id="auc-spotlight-idle">
                     <div class="auc-pedestal-emblem" id="auc-pedestal-emblem">
                       <img id="auc-pedestal-logo-img" class="auc-pedestal-logo-img" src="" alt="" style="display:none;">

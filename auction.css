@@ -32,6 +32,7 @@
   --brand-secondary: #22d3ee;
   --brand-secondary-rgb: 34, 211, 238;
   --brand-bg-base: #06080d;
+  --brand-bg-rgb: 6, 8, 13;
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
   --font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
 }
@@ -69,10 +70,7 @@ body {
 }
 
 body {
-  background:
-    radial-gradient(ellipse 85% 44% at 50% -6%, rgba(var(--brand-primary-rgb), 0.14), transparent 62%),
-    radial-gradient(ellipse 72% 48% at 88% 12%, rgba(var(--brand-secondary-rgb), 0.08), transparent 66%),
-    var(--brand-bg-base, var(--bg-root));
+  background: var(--brand-bg-base, var(--bg-root));
   color: var(--text-primary);
   font-family: var(--font-sans);
   min-height: 100vh;
@@ -82,18 +80,36 @@ body {
   transition: background-color 0.35s ease;
 }
 
-body.has-cpl-branding {
-  background:
-    radial-gradient(ellipse 90% 48% at 50% -4%, rgba(var(--brand-primary-rgb), 0.24), transparent 64%),
-    radial-gradient(ellipse 76% 52% at 88% 14%, rgba(var(--brand-secondary-rgb), 0.14), transparent 68%),
-    radial-gradient(ellipse 95% 45% at 50% 105%, rgba(0, 0, 0, 0.55), transparent 70%),
-    var(--brand-bg-base, var(--bg-root));
+/* FULL-VIEWPORT AMBIENT LOGO & STUDIO ARENA BACKDROP */
+.auc-arena-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--brand-bg-base, var(--bg-root));
+  transition: background-color 0.35s ease;
 }
 
-body.has-cpl-branding .auc-round-table-stage {
+.auc-arena-bg-img {
+  position: absolute;
+  inset: -10%;
+  width: 120%;
+  height: 120%;
+  object-fit: cover;
+  filter: blur(46px) saturate(1.75) brightness(0.68);
+  opacity: 0.56;
+  transform: scale(1.06);
+  user-select: none;
+}
+
+.auc-arena-bg-beams {
+  position: absolute;
+  inset: 0;
   background:
-    radial-gradient(ellipse 76% 64% at 50% 48%, rgba(var(--brand-primary-rgb), 0.2) 0%, rgba(var(--brand-secondary-rgb), 0.11) 42%, rgba(6, 9, 15, 0.92) 78%),
-    var(--brand-bg-base, #080c14);
+    radial-gradient(ellipse 92% 52% at 50% -6%, rgba(var(--brand-primary-rgb), 0.16), transparent 64%),
+    radial-gradient(ellipse 72% 48% at 88% 12%, rgba(var(--brand-secondary-rgb), 0.09), transparent 66%);
+  transition: background 0.35s ease;
 }
 
 /* ACCESSIBLE FOCUS RINGS */
@@ -478,6 +494,8 @@ input[type="file"].auc-input::file-selector-button {
 
 /* MAIN LAYOUT */
 .auc-main {
+  position: relative;
+  z-index: 2;
   max-width: 1520px;
   margin: 0 auto;
   padding: 14px 18px 56px;
@@ -1891,15 +1909,15 @@ div.auc-pool-search input {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  z-index: 1;
+  z-index: 0;
 }
 
 .auc-stage-watermark img {
-  width: min(320px, 52%);
-  max-height: 78%;
+  width: min(260px, 56%);
+  max-height: 82%;
   object-fit: contain;
-  opacity: 0.075;
-  filter: saturate(1.15) blur(0.4px);
+  opacity: 0.16;
+  filter: drop-shadow(0 0 26px rgba(var(--brand-primary-rgb), 0.45));
   user-select: none;
 }
 
@@ -2065,10 +2083,17 @@ div.auc-pool-search input {
 }
 
 .auc-table-felt-rim .auc-spotlight {
+  position: relative;
+  overflow: hidden;
   border-radius: 22px;
   background: radial-gradient(circle at 50% 14%, rgba(22, 33, 54, 0.96), rgba(8, 12, 21, 0.99) 78%);
   box-shadow: inset 0 3px 16px rgba(0, 0, 0, 0.8), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   padding: 14px;
+}
+
+.auc-spotlight > :not(.auc-stage-watermark) {
+  position: relative;
+  z-index: 2;
 }
 
 .auc-pedestal-emblem {
@@ -2939,6 +2964,122 @@ div.auc-pool-search input {
   border-color: rgba(34, 211, 238, 0.34);
   border-left-width: 3px;
   background: linear-gradient(90deg, rgba(34, 211, 238, 0.12), rgba(15, 23, 38, 0.97) 35%);
+}
+
+/* ==================== CPL BRANDED STUDIO ARENA THEME ==================== */
+.auc-voice-mini-bar {
+  position: relative;
+  z-index: 10;
+}
+
+body.has-cpl-branding .auc-arena-bg-beams {
+  background:
+    radial-gradient(ellipse 88% 48% at 50% -4%, rgba(var(--brand-primary-rgb), 0.38), transparent 64%),
+    radial-gradient(ellipse 56% 52% at 10% 18%, rgba(var(--brand-primary-rgb), 0.24), transparent 68%),
+    radial-gradient(ellipse 58% 54% at 90% 18%, rgba(var(--brand-secondary-rgb), 0.24), transparent 68%),
+    radial-gradient(ellipse 85% 42% at 50% 104%, rgba(var(--brand-primary-rgb), 0.18), transparent 70%),
+    radial-gradient(circle at 50% 50%, transparent 45%, rgba(0, 0, 0, 0.42) 100%);
+}
+
+body.has-cpl-branding .auc-header {
+  background: rgba(var(--brand-bg-rgb), 0.78);
+  border-bottom-color: rgba(var(--brand-primary-rgb), 0.34);
+}
+
+body.has-cpl-branding .auc-table-card,
+body.has-cpl-branding .auc-panel,
+body.has-cpl-branding .auc-mgmt-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--brand-primary-rgb), 0.15),
+    rgba(var(--brand-bg-rgb), 0.78) 34%,
+    rgba(var(--brand-bg-rgb), 0.88)
+  );
+  border-color: rgba(var(--brand-primary-rgb), 0.30);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+body.has-cpl-branding .auc-empty-card {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--brand-primary-rgb), 0.16),
+    rgba(var(--brand-bg-rgb), 0.88)
+  );
+  border-color: rgba(var(--brand-primary-rgb), 0.34);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+body.has-cpl-branding .auc-table-topbar {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--brand-primary-rgb), 0.18),
+    rgba(var(--brand-bg-rgb), 0.82) 55%,
+    rgba(var(--brand-secondary-rgb), 0.14)
+  );
+  border-bottom-color: rgba(var(--brand-primary-rgb), 0.28);
+}
+
+body.has-cpl-branding .auc-round-table-stage {
+  background:
+    radial-gradient(
+      ellipse 84% 74% at 50% 45%,
+      rgba(var(--brand-primary-rgb), 0.30) 0%,
+      rgba(var(--brand-secondary-rgb), 0.18) 46%,
+      rgba(var(--brand-bg-rgb), 0.84) 82%
+    ),
+    rgba(var(--brand-bg-rgb), 0.72);
+}
+
+body.has-cpl-branding .auc-table-felt-rim {
+  background: linear-gradient(
+    145deg,
+    rgba(var(--brand-primary-rgb), 0.78),
+    rgba(var(--brand-secondary-rgb), 0.56) 54%,
+    rgba(var(--brand-primary-rgb), 0.48)
+  );
+  box-shadow:
+    0 22px 52px rgba(0, 0, 0, 0.68),
+    0 0 36px rgba(var(--brand-primary-rgb), 0.24);
+}
+
+body.has-cpl-branding .auc-table-felt-rim .auc-spotlight {
+  background: radial-gradient(
+    circle at 50% 18%,
+    rgba(var(--brand-primary-rgb), 0.26),
+    rgba(var(--brand-bg-rgb), 0.80) 64%,
+    rgba(var(--brand-bg-rgb), 0.90) 100%
+  );
+}
+
+body.has-cpl-branding .auc-owner-deck {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--brand-primary-rgb), 0.16),
+    rgba(var(--brand-bg-rgb), 0.90)
+  );
+  border-top-color: rgba(var(--brand-primary-rgb), 0.48);
+}
+
+body.has-cpl-branding .auc-team-card {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--brand-primary-rgb), 0.13),
+    rgba(var(--brand-bg-rgb), 0.84) 44%
+  );
+  border-color: rgba(var(--brand-primary-rgb), 0.26);
+}
+
+body.has-cpl-branding .auc-timer-fill {
+  background: linear-gradient(90deg, var(--brand-secondary), var(--brand-primary));
+}
+
+body.has-cpl-branding .auc-pedestal-emblem {
+  color: var(--text-primary);
+  background: rgba(var(--brand-bg-rgb), 0.78);
+  border-color: rgba(var(--brand-primary-rgb), 0.65);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 
 /* ==================== RESPONSIVE BREAKPOINTS ==================== */
