@@ -113,9 +113,12 @@ function createMemorySupabase() {
     tournaments: [],
     organizer_integrations: [],
     sms_alerts: [],
-    auctions: []
+    auctions: [],
+    auction_voice_peers: [],
+    auction_voice_signals: []
   };
   let nextTourneyId = 100;
+  let nextVoiceSigId = 1;
 
   const originalFetch = global.fetch;
 
@@ -169,6 +172,17 @@ function createMemorySupabase() {
         if (idx >= 0) db.otp_challenges[idx] = { ...db.otp_challenges[idx], ...body };
         else db.otp_challenges.push({ ...body });
         return makeJsonRes(201, [body]);
+      }
+      if (table === 'auction_voice_peers' && urlObj.searchParams.get('on_conflict') === 'peer_id') {
+        const idx = db.auction_voice_peers.findIndex((r) => r.peer_id === body.peer_id);
+        if (idx >= 0) db.auction_voice_peers[idx] = { ...db.auction_voice_peers[idx], ...body };
+        else db.auction_voice_peers.push({ ...body });
+        return makeJsonRes(201, [{ ...body }]);
+      }
+      if (table === 'auction_voice_signals') {
+        const record = { id: nextVoiceSigId++, created_at: new Date().toISOString(), ...body };
+        db.auction_voice_signals.push(record);
+        return makeJsonRes(201, [record]);
       }
       if (table === 'tournaments') {
         const record = { id: nextTourneyId++, ...body };
@@ -950,6 +964,266 @@ test('Mega Auction: Password-protected Management, Owner Team Claim (Team Dhuran
       rxBad
     );
     assert.equal(rxBad.statusCode, 400);
+
+    // 9. Device Player Photo Upload, Rejection of SVG/Oversized Images, and Edit/Clear
+    const validPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const addPhotoOk = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          player: {
+            name: 'Photo_Star',
+            uid: '77889900',
+            role: 'Rusher',
+            photoUrl: validPng
+          }
+        }
+      }),
+      addPhotoOk
+    );
+    assert.equal(addPhotoOk.statusCode, 200);
+    const addedPhotoPlayer = addPhotoOk.body.auction.players.find((p) => p.name === 'Photo_Star');
+    assert.ok(addedPhotoPlayer, 'Added player with valid photo should exist');
+    assert.equal(addedPhotoPlayer.photoUrl, validPng);
+
+    const addPhotoSvg = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          player: {
+            name: 'Svg_Bad',
+            photoUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='
+          }
+        }
+      }),
+      addPhotoSvg
+    );
+    assert.equal(addPhotoSvg.statusCode, 400);
+
+    const addPhotoBig = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucId,
+          player: {
+            name: 'Big_Bad',
+            photoUrl: 'data:image/jpeg;base64,' + 'A'.repeat(230000)
+          }
+        }
+      }),
+      addPhotoBig
+    );
+    assert.equal(addPhotoBig.statusCode, 400);
+
+    const editPhotoReplace = createRes();
+    const validJpeg = 'data:image/jpeg;base64,' + 'AAAA'.repeat(8);
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'edit-player',
+          auctionId: aucId,
+          playerId: addedPhotoPlayer.id,
+          photoUrl: validJpeg
+        }
+      }),
+      editPhotoReplace
+    );
+    assert.equal(editPhotoReplace.statusCode, 200);
+    assert.equal(
+      editPhotoReplace.body.auction.players.find((p) => p.id === addedPhotoPlayer.id).photoUrl,
+      validJpeg
+    );
+
+    const editPhotoClear = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: {
+          action: 'edit-player',
+          auctionId: aucId,
+          playerId: addedPhotoPlayer.id,
+          photoUrl: ''
+        }
+      }),
+      editPhotoClear
+    );
+    assert.equal(editPhotoClear.statusCode, 200);
+    assert.equal(
+      editPhotoClear.body.auction.players.find((p) => p.id === addedPhotoPlayer.id).photoUrl,
+      ''
+    );
+
+    // 10. Live Voice Chat Room Signaling, Server Role Derivation, One-Shot Signals & Kick Moderation
+    const audiencePeerId = 'vp_112233445566';
+    const ownerPeerId = 'vp_aabbccddeeff';
+
+    const voiceJoinAud = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'voice-join',
+          auctionId: aucId,
+          peerId: audiencePeerId,
+          displayName: 'Fan_One',
+          role: 'management',
+          muted: false
+        }
+      }),
+      voiceJoinAud
+    );
+    assert.equal(voiceJoinAud.statusCode, 200);
+    assert.equal(voiceJoinAud.body.self.role, 'audience');
+    assert.equal(voiceJoinAud.body.self.team_name, '');
+    assert.equal(voiceJoinAud.body.peers.length, 1);
+
+    const voiceJoinOwner = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dhuCookie },
+        body: {
+          action: 'voice-join',
+          auctionId: aucId,
+          peerId: ownerPeerId,
+          displayName: 'Dhu Captain',
+          muted: true
+        }
+      }),
+      voiceJoinOwner
+    );
+    assert.equal(voiceJoinOwner.statusCode, 200);
+    assert.equal(voiceJoinOwner.body.self.role, 'owner');
+    assert.equal(voiceJoinOwner.body.self.team_name, 'Team Dhurandhar');
+    assert.equal(voiceJoinOwner.body.peers.length, 2);
+
+    const offerRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: {
+          action: 'voice-signal',
+          auctionId: aucId,
+          peerId: audiencePeerId,
+          toPeer: ownerPeerId,
+          signalType: 'offer',
+          payload: { type: 'offer', sdp: 'v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' }
+        }
+      }),
+      offerRes
+    );
+    assert.equal(offerRes.statusCode, 200);
+
+    const ownerSync1 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dhuCookie },
+        body: { action: 'voice-sync', auctionId: aucId, peerId: ownerPeerId, muted: false }
+      }),
+      ownerSync1
+    );
+    assert.equal(ownerSync1.statusCode, 200);
+    assert.equal(ownerSync1.body.kicked, false);
+    assert.equal(ownerSync1.body.signals.length, 1);
+    assert.equal(ownerSync1.body.signals[0].from_peer, audiencePeerId);
+    assert.equal(ownerSync1.body.signals[0].signal_type, 'offer');
+
+    const ownerSync2 = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dhuCookie },
+        body: { action: 'voice-sync', auctionId: aucId, peerId: ownerPeerId }
+      }),
+      ownerSync2
+    );
+    assert.equal(ownerSync2.statusCode, 200);
+    assert.equal(ownerSync2.body.signals.length, 0);
+
+    const audKickDenied = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'voice-kick', auctionId: aucId, targetPeerId: ownerPeerId }
+      }),
+      audKickDenied
+    );
+    assert.equal(audKickDenied.statusCode, 403);
+
+    const mgmtKickOk = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: mgmtCookie },
+        body: { action: 'voice-kick', auctionId: aucId, targetPeerId: audiencePeerId }
+      }),
+      mgmtKickOk
+    );
+    assert.equal(mgmtKickOk.statusCode, 200);
+
+    const audSyncKicked = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'voice-sync', auctionId: aucId, peerId: audiencePeerId }
+      }),
+      audSyncKicked
+    );
+    assert.equal(audSyncKicked.statusCode, 200);
+    assert.equal(audSyncKicked.body.kicked, true);
+
+    const ownerLeaveOk = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: dhuCookie },
+        body: { action: 'voice-leave', auctionId: aucId, peerId: ownerPeerId }
+      }),
+      ownerLeaveOk
+    );
+    assert.equal(ownerLeaveOk.statusCode, 200);
+
+    const passiveSync = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'voice-sync', auctionId: aucId }
+      }),
+      passiveSync
+    );
+    assert.equal(passiveSync.statusCode, 200);
+    assert.equal(passiveSync.body.peers.length, 0);
   } finally {
     mem.restore();
   }

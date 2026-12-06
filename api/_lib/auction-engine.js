@@ -474,6 +474,26 @@ export function placeTeamBid(auction, teamId, nowMs = Date.now(), customAmount =
   return { ok: true, amount: nextBid };
 }
 
+export function sanitizePlayerPhoto(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: '' };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Invalid player image format.' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: '' };
+  }
+  if (!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) || trimmed.length > 220000) {
+    return {
+      ok: false,
+      error: 'Player photo must be a PNG, JPEG, or WebP image under 160 KB.'
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
 export function sanitizeAuctionForClient(auction, authContext = { role: 'audience', claimedTeamId: null }) {
   const config = normalizeConfig(auction.config);
   const players = Array.isArray(auction.players) ? auction.players : [];
@@ -511,6 +531,7 @@ export function sanitizeAuctionForClient(auction, authContext = { role: 'audienc
 
   const safePlayers = players.map((p) => ({
     ...p,
+    photoUrl: p.photoUrl || '',
     effectiveBasePrice: getEffectivePlayerBasePrice(p, config, live.roundType)
   }));
 

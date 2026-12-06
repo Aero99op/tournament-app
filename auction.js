@@ -26,6 +26,34 @@
   let gavelOverlayTimer = null;
   let lastCountdownTickSec = -1;
 
+  // Player Photo Upload State
+  let pendingAddPlayerPhoto = '';
+  let pendingEditPlayerPhoto = null;
+
+  // Live Voice Room (WebRTC Mesh) State
+  let voiceJoined = false;
+  let voiceConnecting = false;
+  let voiceMuted = false;
+  let voiceDeafened = false;
+  let voicePeerId = '';
+  let voiceSelfName = '';
+  let voiceRoomAuctionId = '';
+  let voiceLocalStream = null;
+  let voicePeersMap = new Map(); // remotePeerId -> { pc, audioEl, analyser, analyserData, speaking, remoteStream }
+  let voiceRemoteList = [];
+  let voicePollTimer = null;
+  let voiceIdlePollTimer = null;
+  let voiceAnalyserTimer = null;
+  let voiceLocalAudioCtx = null;
+  let voiceLocalAnalyser = null;
+  let voiceLocalAnalyserData = null;
+  let voiceLocalSpeaking = false;
+
+  const VOICE_ICE_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ];
+
   function escapeHtml(val) {
     return String(val ?? '')
       .replace(/&/g, '&amp;')
@@ -122,6 +150,646 @@
 
   function isMgmtUnlocked() {
     return globalViewerRole === 'management' || currentAuction?.viewerRole === 'management';
+  }
+
+  function setUploadPreview(imgId, clearBtnId, dataUrl) {
+    const imgEl = document.getElementById(imgId);
+    const clearBtn = document.getElementById(clearBtnId);
+    const hasImg = typeof dataUrl === 'string' && dataUrl.startsWith('data:image/');
+    if (imgEl) {
+      if (hasImg) {
+        imgEl.src = dataUrl;
+        imgEl.style.display = 'block';
+      } else {
+        imgEl.removeAttribute('src');
+        imgEl.style.display = 'none';
+      }
+    }
+    if (clearBtn) {
+      clearBtn.style.display = hasImg ? 'inline-flex' : 'none';
+    }
+  }
+
+  async function compressPlayerPhotoToDataUrl(file) {
+    if (!file) return '';
+    const mime = String(file.type || '').toLowerCase();
+    if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
+      throw new Error('Please upload a PNG, JPEG, or WebP image file (SVG is not allowed).');
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      throw new Error('Image file is too large. Please pick an image under 12MB.');
+    }
+
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode the selected image file.'));
+        el.src = objUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Browser canvas is unavailable for image processing.');
+
+      let maxW = 360;
+      let maxH = 440;
+      const encodeAttempt = (wCap, hCap, format, quality) => {
+        const scale = Math.min(1, wCap / (img.naturalWidth || img.width || 1), hCap / (img.naturalHeight || img.height || 1));
+        canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width || 1) * scale));
+        canvas.height = Math.max(1, Math.round((img.naturalHeight || img.height || 1) * scale));
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL(format, quality);
+      };
+
+      let best = encodeAttempt(maxW, maxH, 'image/webp', 0.84);
+      if (!best.startsWith('data:image/webp')) {
+        best = encodeAttempt(maxW, maxH, 'image/jpeg', 0.84);
+      }
+      const qualities = [0.72, 0.58, 0.45];
+      for (const q of qualities) {
+        if (best.length <= 185000) break;
+        const fmt = best.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+        best = encodeAttempt(maxW, maxH, fmt, q);
+      }
+      if (best.length > 210000) {
+        best = encodeAttempt(260, 320, 'image/jpeg', 0.62);
+      }
+      if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(best) || best.length > 218000) {
+        throw new Error('Compressed image still exceeded upload size limit. Please pick a simpler image.');
+      }
+      return best;
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  }
+
+  function generatePeerId() {
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(8);
+      window.crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      return `vp_${hex}`;
+    }
+    let hex = '';
+    for (let i = 0; i < 16; i += 1) {
+      hex += Math.floor(Math.random() * 16).toString(16);
+    }
+    return `vp_${hex}`;
+  }
+
+  function waitForIceGatheringComplete(pc, timeoutMs = 1800) {
+    if (!pc || pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', onState);
+        pc.removeEventListener('icecandidate', onCand);
+        resolve();
+      };
+      const onState = () => {
+        if (pc.iceGatheringState === 'complete') finish();
+      };
+      const onCand = (ev) => {
+        if (!ev.candidate) finish();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      pc.addEventListener('icegatheringstatechange', onState);
+      pc.addEventListener('icecandidate', onCand);
+    });
+  }
+
+  function applyVoiceTrackStates() {
+    if (voiceLocalStream) {
+      for (const tr of voiceLocalStream.getAudioTracks()) {
+        tr.enabled = !voiceMuted && !voiceDeafened;
+      }
+    }
+    for (const entry of voicePeersMap.values()) {
+      if (entry.audioEl) {
+        entry.audioEl.muted = Boolean(voiceDeafened);
+      }
+    }
+  }
+
+  function closeRemotePeerConnection(remotePeerId) {
+    const existing = voicePeersMap.get(remotePeerId);
+    if (!existing) return;
+    try {
+      existing.pc?.close();
+    } catch (e) {}
+    try {
+      existing.audioEl?.remove();
+    } catch (e) {}
+    voicePeersMap.delete(remotePeerId);
+  }
+
+  function createVoicePeerConnection(remotePeerId) {
+    closeRemotePeerConnection(remotePeerId);
+    const pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
+    const entry = {
+      pc,
+      audioEl: null,
+      analyser: null,
+      analyserData: null,
+      speaking: false,
+      remoteStream: null
+    };
+    voicePeersMap.set(remotePeerId, entry);
+
+    if (voiceLocalStream) {
+      for (const track of voiceLocalStream.getTracks()) {
+        pc.addTrack(track, voiceLocalStream);
+      }
+    }
+
+    pc.ontrack = (ev) => {
+      const stream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+      entry.remoteStream = stream;
+      const sink = document.getElementById('auc-voice-audio-sink');
+      if (sink) {
+        let audioEl = entry.audioEl;
+        if (!audioEl) {
+          audioEl = document.createElement('audio');
+          audioEl.autoplay = true;
+          audioEl.playsInline = true;
+          audioEl.setAttribute('data-voice-audio-peer', remotePeerId);
+          sink.appendChild(audioEl);
+          entry.audioEl = audioEl;
+        }
+        audioEl.srcObject = stream;
+        audioEl.muted = Boolean(voiceDeafened);
+        audioEl.play().catch(() => {});
+      }
+      if (voiceLocalAudioCtx) {
+        try {
+          const src = voiceLocalAudioCtx.createMediaStreamSource(stream);
+          const analyser = voiceLocalAudioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          entry.analyser = analyser;
+          entry.analyserData = new Uint8Array(analyser.frequencyBinCount);
+        } catch (e) {}
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        closeRemotePeerConnection(remotePeerId);
+      }
+    };
+
+    return entry;
+  }
+
+  function stopVoiceAnalyserLoop() {
+    if (voiceAnalyserTimer) {
+      clearInterval(voiceAnalyserTimer);
+      voiceAnalyserTimer = null;
+    }
+  }
+
+  function startVoiceAnalyserLoop() {
+    stopVoiceAnalyserLoop();
+    voiceAnalyserTimer = setInterval(() => {
+      if (!voiceJoined) return;
+      const sampleSpeaking = (analyser, buf) => {
+        if (!analyser || !buf) return false;
+        analyser.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i += 2) {
+          const diff = Math.abs(buf[i] - 128);
+          if (diff > peak) peak = diff;
+        }
+        return peak >= 10;
+      };
+
+      const nextLocalSpeak = !voiceMuted && !voiceDeafened && sampleSpeaking(voiceLocalAnalyser, voiceLocalAnalyserData);
+      if (nextLocalSpeak !== voiceLocalSpeaking) {
+        voiceLocalSpeaking = nextLocalSpeak;
+      }
+
+      const speakingMap = new Map();
+      if (voicePeerId) speakingMap.set(voicePeerId, voiceLocalSpeaking);
+      for (const [pid, entry] of voicePeersMap.entries()) {
+        entry.speaking = !voiceDeafened && sampleSpeaking(entry.analyser, entry.analyserData);
+        speakingMap.set(pid, entry.speaking);
+      }
+
+      const listEl = document.getElementById('auc-voice-peers-list');
+      if (listEl) {
+        listEl.querySelectorAll('[data-voice-peer]').forEach((row) => {
+          const pid = row.getAttribute('data-voice-peer') || '';
+          row.classList.toggle('speaking', Boolean(speakingMap.get(pid)));
+        });
+      }
+    }, 180);
+  }
+
+  function cleanupVoiceLocalResources() {
+    if (voicePollTimer) {
+      clearInterval(voicePollTimer);
+      voicePollTimer = null;
+    }
+    stopVoiceAnalyserLoop();
+    for (const pid of Array.from(voicePeersMap.keys())) {
+      closeRemotePeerConnection(pid);
+    }
+    voicePeersMap.clear();
+    const sink = document.getElementById('auc-voice-audio-sink');
+    if (sink) sink.innerHTML = '';
+
+    if (voiceLocalStream) {
+      for (const tr of voiceLocalStream.getTracks()) {
+        try {
+          tr.stop();
+        } catch (e) {}
+      }
+      voiceLocalStream = null;
+    }
+    if (voiceLocalAudioCtx) {
+      try {
+        voiceLocalAudioCtx.close();
+      } catch (e) {}
+      voiceLocalAudioCtx = null;
+    }
+    voiceLocalAnalyser = null;
+    voiceLocalAnalyserData = null;
+    voiceLocalSpeaking = false;
+    voiceJoined = false;
+    voiceConnecting = false;
+    voiceMuted = false;
+    voiceDeafened = false;
+    voicePeerId = '';
+    voiceSelfName = '';
+    voiceRoomAuctionId = '';
+  }
+
+  async function syncVoiceMesh(peers) {
+    if (!voiceJoined || !voicePeerId || !currentAuction) return;
+    const activeSet = new Set(
+      (peers || []).map((p) => p.peerId || p.peer_id).filter(Boolean)
+    );
+    for (const existingPid of Array.from(voicePeersMap.keys())) {
+      if (!activeSet.has(existingPid)) {
+        closeRemotePeerConnection(existingPid);
+      }
+    }
+
+    const auctionId = voiceRoomAuctionId || currentAuction.id;
+    for (const peer of peers || []) {
+      const pid = peer.peerId || peer.peer_id;
+      if (!pid || pid === voicePeerId) continue;
+      if (voicePeerId < pid && !voicePeersMap.has(pid)) {
+        try {
+          const entry = createVoicePeerConnection(pid);
+          const offer = await entry.pc.createOffer({ offerToReceiveAudio: true });
+          await entry.pc.setLocalDescription(offer);
+          await waitForIceGatheringComplete(entry.pc, 1800);
+          if (!voiceJoined || !voicePeersMap.has(pid)) continue;
+          await apiPostAuction({
+            action: 'voice-signal',
+            auctionId,
+            peerId: voicePeerId,
+            toPeer: pid,
+            signalType: 'offer',
+            payload: {
+              type: entry.pc.localDescription.type,
+              sdp: entry.pc.localDescription.sdp
+            }
+          });
+        } catch (e) {
+          closeRemotePeerConnection(pid);
+        }
+      }
+    }
+  }
+
+  async function handleIncomingVoiceSignal(sig) {
+    if (!voiceJoined || !voicePeerId || !currentAuction || !sig) return;
+    const fromPeer = sig.fromPeer || sig.from_peer;
+    if (!fromPeer || fromPeer === voicePeerId) return;
+
+    let payload = sig.payload;
+    if (typeof payload === 'string') {
+      try {
+        payload = JSON.parse(payload);
+      } catch (e) {
+        return;
+      }
+    }
+    if (!payload || !payload.sdp) return;
+
+    const sigType = sig.signalType || sig.signal_type || payload.type;
+    const desc = { type: payload.type || sigType, sdp: payload.sdp };
+    const auctionId = voiceRoomAuctionId || currentAuction.id;
+
+    if (desc.type === 'offer') {
+      let entry = voicePeersMap.get(fromPeer);
+      if (!entry) {
+        entry = createVoicePeerConnection(fromPeer);
+      }
+      if (entry.pc.signalingState !== 'stable') {
+        try {
+          await entry.pc.setLocalDescription({ type: 'rollback' });
+        } catch (e) {}
+      }
+      await entry.pc.setRemoteDescription(new RTCSessionDescription(desc));
+      const answer = await entry.pc.createAnswer();
+      await entry.pc.setLocalDescription(answer);
+      await waitForIceGatheringComplete(entry.pc, 1800);
+      if (!voiceJoined) return;
+      await apiPostAuction({
+        action: 'voice-signal',
+        auctionId,
+        peerId: voicePeerId,
+        toPeer: fromPeer,
+        signalType: 'answer',
+        payload: {
+          type: entry.pc.localDescription.type,
+          sdp: entry.pc.localDescription.sdp
+        }
+      });
+    } else if (desc.type === 'answer') {
+      const entry = voicePeersMap.get(fromPeer);
+      if (entry && entry.pc.signalingState === 'have-local-offer') {
+        await entry.pc.setRemoteDescription(new RTCSessionDescription(desc));
+      }
+    }
+  }
+
+  function renderVoiceRoomUI() {
+    const count = Array.isArray(voiceRemoteList) ? voiceRemoteList.length : 0;
+    const hdrCount = document.getElementById('hdr-voice-count');
+    if (hdrCount) hdrCount.textContent = String(count);
+
+    const miniBar = document.getElementById('auc-voice-mini-bar');
+    if (miniBar) miniBar.style.display = voiceJoined ? 'flex' : 'none';
+    const miniCount = document.getElementById('auc-voice-mini-count');
+    if (miniCount) miniCount.textContent = `${count} Live in Voice`;
+    const miniMute = document.getElementById('btn-mini-voice-mute');
+    if (miniMute) {
+      miniMute.textContent = voiceMuted || voiceDeafened ? 'Unmute Mic' : 'Mute Mic';
+      miniMute.classList.toggle('muted', Boolean(voiceMuted || voiceDeafened));
+    }
+
+    const countPill = document.getElementById('auc-voice-count-pill');
+    if (countPill) countPill.textContent = `${count} Live`;
+
+    const joinBox = document.getElementById('auc-voice-join-box');
+    const activeBox = document.getElementById('auc-voice-active-controls');
+    if (joinBox) joinBox.style.display = voiceJoined ? 'none' : 'flex';
+    if (activeBox) activeBox.style.display = voiceJoined ? 'flex' : 'none';
+
+    const joinBtn = document.getElementById('btn-voice-join');
+    if (joinBtn) {
+      joinBtn.disabled = voiceConnecting || !currentAuction;
+      joinBtn.textContent = voiceConnecting ? 'Connecting Mic...' : 'Join Voice';
+    }
+
+    const muteBtn = document.getElementById('btn-voice-mute');
+    if (muteBtn) {
+      muteBtn.textContent = voiceMuted ? 'Mic: Muted' : 'Mic: Live';
+      muteBtn.classList.toggle('active', Boolean(voiceMuted));
+    }
+
+    const deafenBtn = document.getElementById('btn-voice-deafen');
+    if (deafenBtn) {
+      deafenBtn.textContent = voiceDeafened ? 'Deafen: ON' : 'Deafen: OFF';
+      deafenBtn.classList.toggle('active', Boolean(voiceDeafened));
+    }
+
+    const noteEl = document.getElementById('auc-voice-status-note');
+    if (noteEl) {
+      if (!voiceJoined) {
+        noteEl.textContent = 'Open voice channel — Visitors, Owners & Management can talk live.';
+      } else if (voiceDeafened) {
+        noteEl.textContent = 'Deafened — room audio is silenced and your mic is muted.';
+      } else if (voiceMuted) {
+        noteEl.textContent = 'Listening mode — mic muted. Click Mic: Muted to talk.';
+      } else {
+        noteEl.textContent = 'Live mic active — everyone in the voice room can hear you.';
+      }
+    }
+
+    const listEl = document.getElementById('auc-voice-peers-list');
+    if (!listEl) return;
+
+    if (count === 0) {
+      listEl.innerHTML = '<div class="auc-muted-empty" style="padding:10px;">No one in voice yet. Click Join Voice to start talking.</div>';
+      return;
+    }
+
+    const canKick = isMgmtUnlocked();
+    listEl.innerHTML = voiceRemoteList
+      .map((p) => {
+        const pid = p.peerId || p.peer_id || '';
+        const name = p.displayName || p.display_name || 'Speaker';
+        const role = String(p.role || 'audience').toLowerCase();
+        const teamName = p.teamName || p.team_name || '';
+        const isSelf = Boolean(voicePeerId && pid === voicePeerId);
+        const isMuted = isSelf ? Boolean(voiceMuted || voiceDeafened) : Boolean(p.muted);
+        const isSpeaking = isSelf
+          ? Boolean(voiceLocalSpeaking && !isMuted)
+          : Boolean(voicePeersMap.get(pid)?.speaking && !isMuted);
+
+        const roleLabel =
+          role === 'management'
+            ? 'MGMT'
+            : role === 'owner'
+            ? teamName || 'OWNER'
+            : 'VISITOR';
+        const roleClass = role === 'management' ? 'management' : role === 'owner' ? 'owner' : 'audience';
+
+        return `
+          <div class="auc-voice-peer-chip${isSpeaking ? ' speaking' : ''}" data-voice-peer="${escapeHtml(pid)}">
+            <div class="auc-voice-peer-info">
+              <span class="auc-voice-peer-name">${escapeHtml(name)}${isSelf ? ' (You)' : ''}</span>
+              <span class="auc-role-badge ${roleClass}" style="font-size:9px; padding:1px 6px;">${escapeHtml(roleLabel)}</span>
+              <span class="${isMuted ? 'auc-pill-muted' : 'auc-pill-info'}" style="font-size:9px; padding:1px 6px;">${isMuted ? 'Muted' : 'Mic On'}</span>
+            </div>
+            ${
+              canKick && !isSelf
+                ? `<button type="button" class="auc-btn-danger-sm" style="padding:3px 7px; font-size:10px;" data-auc-action="voice-kick" data-peer-id="${escapeHtml(pid)}">Kick</button>`
+                : ''
+            }
+          </div>`;
+      })
+      .join('');
+  }
+
+  async function syncVoiceRoom(passiveOnly = false) {
+    if (!currentAuction) {
+      voiceRemoteList = [];
+      renderVoiceRoomUI();
+      return;
+    }
+
+    const auctionId = voiceJoined && voiceRoomAuctionId ? voiceRoomAuctionId : currentAuction.id;
+    const payload = {
+      action: 'voice-sync',
+      auctionId
+    };
+    if (!passiveOnly && voiceJoined && voicePeerId) {
+      payload.peerId = voicePeerId;
+      payload.muted = Boolean(voiceMuted || voiceDeafened);
+    }
+
+    try {
+      const res = await fetch('/api/auction', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        if (!passiveOnly && res.status === 503) {
+          const errData = await res.json().catch(() => ({}));
+          showToast(errData.error || 'Voice chat tables are not initialized.');
+        }
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data.kicked && voiceJoined) {
+        cleanupVoiceLocalResources();
+        voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
+        renderVoiceRoomUI();
+        showToast('You were removed from the voice chat room by Management.');
+        return;
+      }
+
+      voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
+      if (!passiveOnly && voiceJoined) {
+        const signals = Array.isArray(data.signals) ? data.signals : [];
+        for (const sig of signals) {
+          try {
+            await handleIncomingVoiceSignal(sig);
+          } catch (e) {}
+        }
+        await syncVoiceMesh(voiceRemoteList);
+      }
+      renderVoiceRoomUI();
+    } catch (e) {}
+  }
+
+  async function joinVoiceRoom() {
+    if (!currentAuction || voiceJoined || voiceConnecting) return;
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      showToast('Live microphone audio is not supported in this browser or context (requires HTTPS).');
+      return;
+    }
+
+    const nameInput = document.getElementById('input-voice-name');
+    let displayName = nameInput?.value.trim() || '';
+    if (!displayName) {
+      if (isMgmtUnlocked()) {
+        displayName = 'Management';
+      } else if (PORTAL_MODE === 'owner' && currentAuction.claimedTeamId) {
+        const team = (currentAuction.teams || []).find((t) => t.id === currentAuction.claimedTeamId);
+        displayName = team?.name ? `${team.name} Owner` : 'Team Owner';
+      } else {
+        displayName = 'Audience Fan';
+      }
+    }
+
+    voiceConnecting = true;
+    renderVoiceRoomUI();
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+
+      voiceLocalStream = stream;
+      voicePeerId = generatePeerId();
+      voiceSelfName = displayName;
+      voiceRoomAuctionId = currentAuction.id;
+      voiceMuted = false;
+      voiceDeafened = false;
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          voiceLocalAudioCtx = new AudioCtx();
+          voiceLocalAudioCtx.resume().catch(() => {});
+          const src = voiceLocalAudioCtx.createMediaStreamSource(stream);
+          voiceLocalAnalyser = voiceLocalAudioCtx.createAnalyser();
+          voiceLocalAnalyser.fftSize = 256;
+          src.connect(voiceLocalAnalyser);
+          voiceLocalAnalyserData = new Uint8Array(voiceLocalAnalyser.frequencyBinCount);
+        } catch (e) {}
+      }
+
+      const data = await apiPostAuction({
+        action: 'voice-join',
+        auctionId: currentAuction.id,
+        peerId: voicePeerId,
+        displayName,
+        muted: false
+      });
+
+      voiceJoined = true;
+      voiceConnecting = false;
+      voiceRemoteList = Array.isArray(data.peers) ? data.peers : [];
+      applyVoiceTrackStates();
+      startVoiceAnalyserLoop();
+
+      if (voicePollTimer) clearInterval(voicePollTimer);
+      voicePollTimer = setInterval(() => {
+        if (voiceJoined && currentAuction && !document.hidden) {
+          syncVoiceRoom(false);
+        }
+      }, 2000);
+
+      await syncVoiceMesh(voiceRemoteList);
+      renderVoiceRoomUI();
+      showToast('Joined live voice chat room!');
+    } catch (err) {
+      cleanupVoiceLocalResources();
+      renderVoiceRoomUI();
+      showToast(err?.message || 'Microphone access denied or unavailable.');
+    }
+  }
+
+  async function leaveVoiceRoom(silent = false) {
+    const aid = voiceRoomAuctionId || currentAuction?.id || '';
+    const pid = voicePeerId;
+    cleanupVoiceLocalResources();
+    if (pid) {
+      voiceRemoteList = (voiceRemoteList || []).filter((p) => (p.peerId || p.peer_id) !== pid);
+    }
+    renderVoiceRoomUI();
+    if (aid && pid) {
+      try {
+        const res = await fetch('/api/auction', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'voice-leave',
+            auctionId: aid,
+            peerId: pid
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (Array.isArray(data.peers)) {
+          voiceRemoteList = data.peers;
+          renderVoiceRoomUI();
+        }
+      } catch (e) {}
+    }
+    if (!silent) {
+      showToast('Left voice chat room.');
+    }
   }
 
   function renderHeader() {
@@ -587,14 +1255,54 @@
     } else {
       if (idleBox) idleBox.style.display = 'none';
       if (actBox) actBox.style.display = 'block';
-      document.getElementById('auc-cur-avatar').textContent = (curPlayer.name || 'P').charAt(0).toUpperCase();
+
+      const cardEl = document.getElementById('auc-trump-card');
+      const bidAmt = Number(live.currentBid || live.basePrice || 0);
+      const tierClass = bidAmt >= 15000 ? 'tier-marquee' : bidAmt >= 6000 ? 'tier-mid' : 'tier-base';
+      if (cardEl) cardEl.className = 'auc-trump-card ' + tierClass;
+
+      const lotBadgeEl = document.getElementById('auc-cur-lot-badge');
+      if (lotBadgeEl) {
+        const lotNum = Number(curPlayer.orderIndex);
+        const fallbackIdx = players.findIndex((p) => p.id === curPlayer.id);
+        const displayNum = Number.isFinite(lotNum) ? lotNum + 1 : Math.max(1, fallbackIdx + 1);
+        lotBadgeEl.textContent = `LOT #${String(displayNum).padStart(2, '0')}`;
+      }
+
+      const photoEl = document.getElementById('auc-cur-photo-img');
+      const avatarEl = document.getElementById('auc-cur-avatar');
+      const hasPhoto = typeof curPlayer.photoUrl === 'string' && curPlayer.photoUrl.startsWith('data:image/');
+      if (hasPhoto && photoEl) {
+        if (photoEl.getAttribute('src') !== curPlayer.photoUrl) {
+          photoEl.src = curPlayer.photoUrl;
+        }
+        photoEl.alt = curPlayer.name || 'Player Portrait';
+        photoEl.style.display = 'block';
+        if (avatarEl) avatarEl.style.display = 'none';
+      } else {
+        if (photoEl) {
+          photoEl.removeAttribute('src');
+          photoEl.style.display = 'none';
+        }
+        if (avatarEl) {
+          avatarEl.textContent = (curPlayer.name || 'P').charAt(0).toUpperCase();
+          avatarEl.style.display = 'flex';
+        }
+      }
+
       document.getElementById('auc-cur-role').textContent = curPlayer.role || 'FLEX';
       document.getElementById('auc-cur-name').textContent = curPlayer.name || 'Unknown';
       document.getElementById('auc-cur-uid').textContent = curPlayer.uid || '-';
       document.getElementById('auc-cur-skill').textContent = curPlayer.activeSkill || 'Any';
       document.getElementById('auc-cur-loadout').textContent = curPlayer.loadout || 'Standard';
 
+      const cardBaseEl = document.getElementById('auc-cur-card-base');
+      if (cardBaseEl) cardBaseEl.textContent = Number(live.basePrice || 0).toLocaleString();
+
       const prevTeam = teams.find((t) => t.id === curPlayer.previousTeamId);
+      const prevStatEl = document.getElementById('auc-cur-prev-stat');
+      if (prevStatEl) prevStatEl.textContent = prevTeam ? prevTeam.name : 'Fresh';
+
       const rtmTag = document.getElementById('auc-cur-rtm-tag');
       const prevEl = document.getElementById('auc-cur-prev-team');
       if (prevTeam) {
@@ -842,18 +1550,27 @@
           t.roster && t.roster.length > 0
             ? t.roster
                 .map(
-                  (p) => `
+                  (p) => {
+                    const thumbHtml =
+                      typeof p.photoUrl === 'string' && p.photoUrl.startsWith('data:image/')
+                        ? `<img class="auc-pool-thumb" style="width:24px;height:24px;border-radius:5px;" src="${escapeHtml(p.photoUrl)}" alt="">`
+                        : '';
+                    return `
                 <div class="auc-tc-player">
-                  <div>
-                    <strong>${escapeHtml(p.name)}</strong>
-                    <span style="color:#94a3b8; font-size:11px;">(${escapeHtml(p.role)}${p.activeSkill ? ' • ' + escapeHtml(p.activeSkill) : ''})</span>
+                  <div class="auc-pool-player-cell">
+                    ${thumbHtml}
+                    <div>
+                      <strong>${escapeHtml(p.name)}</strong>
+                      <span style="color:#94a3b8; font-size:11px;">(${escapeHtml(p.role)}${p.activeSkill ? ' • ' + escapeHtml(p.activeSkill) : ''})</span>
+                    </div>
                   </div>
                   <div>
                     ${p.status === 'RETAINED' ? '<span class="auc-pill-info" style="font-size:9px; margin-right:4px;">RETAIN</span>' : ''}
                     ${p.viaRtm ? '<span class="auc-tag-rtm" style="font-size:9px; margin-right:4px;">RTM</span>' : ''}
                     <strong>${fmtPts(p.soldPrice)}</strong>
                   </div>
-                </div>`
+                </div>`;
+                  }
                 )
                 .join('')
             : '<div class="auc-muted-empty" style="padding:6px 0;">No players signed yet</div>';
@@ -932,10 +1649,23 @@
             </td>`
           : '';
 
+        const poolThumbHtml =
+          typeof p.photoUrl === 'string' && p.photoUrl.startsWith('data:image/')
+            ? `<img class="auc-pool-thumb" src="${escapeHtml(p.photoUrl)}" alt="">`
+            : '';
+
         return `
           <tr>
             <td>${idx + 1}</td>
-            <td><strong>${escapeHtml(p.name)}</strong><div style="font-size:11px; color:#94a3b8;">UID: ${escapeHtml(p.uid || '-')}</div></td>
+            <td>
+              <div class="auc-pool-player-cell">
+                ${poolThumbHtml}
+                <div>
+                  <strong>${escapeHtml(p.name)}</strong>
+                  <div style="font-size:11px; color:#94a3b8;">UID: ${escapeHtml(p.uid || '-')}</div>
+                </div>
+              </div>
+            </td>
             <td><strong>${escapeHtml(p.role)}</strong><div style="font-size:11px; color:#94a3b8;">${escapeHtml(p.activeSkill || '-')} &bull; ${escapeHtml(p.loadout || '-')}</div></td>
             <td><strong>${fmtPts(p.effectiveBasePrice)}</strong>${p.previousTeamName ? `<div style="font-size:11px; color:#fbbf24;">Prev: ${escapeHtml(p.previousTeamName)} (${fmtPts(p.previousPrice)})</div>` : ''}</td>
             <td>${statusHtml}</td>
@@ -1018,6 +1748,7 @@
     renderTeamsBoard();
     renderPoolTable();
     renderManagementDock();
+    renderVoiceRoomUI();
   }
 
   // MODALS HELPERS
@@ -1103,6 +1834,10 @@
     document.getElementById('edit-pl-action-mode').value = 'KEEP';
     if (targetSel) targetSel.value = p.soldToTeamId || p.previousTeamId || '';
     document.getElementById('edit-pl-override-price').value = p.soldPrice || p.previousPrice || currentAuction.config?.stdBasePrice || 2000;
+    pendingEditPlayerPhoto = null;
+    const editPhotoIn = document.getElementById('edit-pl-photo');
+    if (editPhotoIn) editPhotoIn.value = '';
+    setUploadPreview('edit-pl-photo-preview', 'btn-edit-pl-photo-clear', p.photoUrl || '');
     document.getElementById('edit-player-error').style.display = 'none';
     document.getElementById('modal-edit-player')?.classList.add('show');
   }
@@ -1171,11 +1906,15 @@
     document.getElementById('auc-room-selector')?.addEventListener('change', async (e) => {
       const id = e.target.value;
       if (!id) return;
+      if (voiceJoined && id !== voiceRoomAuctionId) {
+        await leaveVoiceRoom(true);
+      }
       const data = await apiGetAuction(id);
       if (data.auction) {
         currentAuction = data.auction;
         setUrlAuctionId(id);
         renderAll();
+        syncVoiceRoom(true);
       }
     });
 
@@ -1372,6 +2111,9 @@
 
     document.getElementById('btn-auc-logout')?.addEventListener('click', async () => {
       try {
+        if (voiceJoined) {
+          await leaveVoiceRoom(true);
+        }
         await apiPostAuction({ action: 'logout-role' });
         globalViewerRole = 'audience';
         await refreshAuctionState(true);
@@ -1608,6 +2350,49 @@
       }
     });
 
+    // Player Device Image Upload & Compression (Add & Edit)
+    document.getElementById('mgmt-pl-photo')?.addEventListener('change', async (e) => {
+      const inputEl = e.target;
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      try {
+        pendingAddPlayerPhoto = await compressPlayerPhotoToDataUrl(file);
+        setUploadPreview('mgmt-pl-photo-preview', 'btn-mgmt-pl-photo-clear', pendingAddPlayerPhoto);
+      } catch (err) {
+        pendingAddPlayerPhoto = '';
+        if (inputEl) inputEl.value = '';
+        setUploadPreview('mgmt-pl-photo-preview', 'btn-mgmt-pl-photo-clear', '');
+        showToast(err?.message || 'Could not process selected photo.');
+      }
+    });
+
+    document.getElementById('btn-mgmt-pl-photo-clear')?.addEventListener('click', () => {
+      pendingAddPlayerPhoto = '';
+      const inputEl = document.getElementById('mgmt-pl-photo');
+      if (inputEl) inputEl.value = '';
+      setUploadPreview('mgmt-pl-photo-preview', 'btn-mgmt-pl-photo-clear', '');
+    });
+
+    document.getElementById('edit-pl-photo')?.addEventListener('change', async (e) => {
+      const inputEl = e.target;
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      try {
+        pendingEditPlayerPhoto = await compressPlayerPhotoToDataUrl(file);
+        setUploadPreview('edit-pl-photo-preview', 'btn-edit-pl-photo-clear', pendingEditPlayerPhoto);
+      } catch (err) {
+        if (inputEl) inputEl.value = '';
+        showToast(err?.message || 'Could not process selected photo.');
+      }
+    });
+
+    document.getElementById('btn-edit-pl-photo-clear')?.addEventListener('click', () => {
+      pendingEditPlayerPhoto = '';
+      const inputEl = document.getElementById('edit-pl-photo');
+      if (inputEl) inputEl.value = '';
+      setUploadPreview('edit-pl-photo-preview', 'btn-edit-pl-photo-clear', '');
+    });
+
     // Add Single / Bulk Players
     document.getElementById('btn-mgmt-add-player')?.addEventListener('click', async () => {
       if (!currentAuction) return;
@@ -1621,6 +2406,7 @@
             role: document.getElementById('mgmt-pl-role').value,
             activeSkill: document.getElementById('mgmt-pl-skill').value.trim(),
             loadout: document.getElementById('mgmt-pl-loadout').value.trim(),
+            photoUrl: pendingAddPlayerPhoto,
             customBasePrice: document.getElementById('mgmt-pl-base').value,
             previousTeamId: document.getElementById('mgmt-pl-prev-team').value,
             previousPrice: document.getElementById('mgmt-pl-prev-price').value
@@ -1632,6 +2418,10 @@
         document.getElementById('mgmt-pl-loadout').value = '';
         document.getElementById('mgmt-pl-base').value = '';
         document.getElementById('mgmt-pl-prev-price').value = '';
+        pendingAddPlayerPhoto = '';
+        const mgmtPhotoIn = document.getElementById('mgmt-pl-photo');
+        if (mgmtPhotoIn) mgmtPhotoIn.value = '';
+        setUploadPreview('mgmt-pl-photo-preview', 'btn-mgmt-pl-photo-clear', '');
         renderAll();
         showToast('Player added to auction pool.');
       } catch (err) {
@@ -1679,6 +2469,10 @@
         previousPrice: document.getElementById('edit-pl-prev-price').value
       };
 
+      if (pendingEditPlayerPhoto !== null) {
+        payload.photoUrl = pendingEditPlayerPhoto;
+      }
+
       if (mode === 'POOL' || mode === 'UNSOLD') {
         payload.manualStatus = mode;
       } else if (mode === 'RETAIN') {
@@ -1691,6 +2485,7 @@
 
       try {
         await apiPostAuction(payload);
+        pendingEditPlayerPhoto = null;
         document.getElementById('modal-edit-player')?.classList.remove('show');
         renderAll();
         showToast('Player updated.');
@@ -1762,11 +2557,92 @@
         showToast(err.message);
       }
     });
+
+    // Live Voice Room Event Listeners
+    document.getElementById('btn-header-voice-jump')?.addEventListener('click', () => {
+      const panel = document.getElementById('auc-voice-panel');
+      if (panel) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (!voiceJoined) {
+        document.getElementById('input-voice-name')?.focus();
+      }
+    });
+
+    document.getElementById('btn-voice-join')?.addEventListener('click', () => joinVoiceRoom());
+    document.getElementById('input-voice-name')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        joinVoiceRoom();
+      }
+    });
+
+    const toggleVoiceMute = () => {
+      if (!voiceJoined) return;
+      voiceMuted = !voiceMuted;
+      if (!voiceMuted && voiceDeafened) {
+        voiceDeafened = false;
+      }
+      applyVoiceTrackStates();
+      renderVoiceRoomUI();
+      syncVoiceRoom(false);
+    };
+
+    document.getElementById('btn-voice-mute')?.addEventListener('click', toggleVoiceMute);
+    document.getElementById('btn-mini-voice-mute')?.addEventListener('click', toggleVoiceMute);
+
+    document.getElementById('btn-voice-deafen')?.addEventListener('click', () => {
+      if (!voiceJoined) return;
+      voiceDeafened = !voiceDeafened;
+      applyVoiceTrackStates();
+      renderVoiceRoomUI();
+      syncVoiceRoom(false);
+    });
+
+    document.getElementById('btn-voice-leave')?.addEventListener('click', () => leaveVoiceRoom(false));
+    document.getElementById('btn-mini-voice-leave')?.addEventListener('click', () => leaveVoiceRoom(false));
+
+    document.getElementById('auc-voice-peers-list')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-auc-action="voice-kick"]');
+      if (!btn || !currentAuction) return;
+      const targetPeerId = btn.getAttribute('data-peer-id');
+      if (!targetPeerId) return;
+      try {
+        await apiPostAuction({
+          action: 'voice-kick',
+          auctionId: currentAuction.id,
+          targetPeerId
+        });
+        await syncVoiceRoom(false);
+        showToast('Participant removed from voice room.');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      const aid = voiceRoomAuctionId || currentAuction?.id || '';
+      if (voiceJoined && voicePeerId && aid) {
+        try {
+          fetch('/api/auction', {
+            method: 'POST',
+            credentials: 'include',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'voice-leave',
+              auctionId: aid,
+              peerId: voicePeerId
+            })
+          });
+        } catch (e) {}
+      }
+    });
   }
 
   // BOOT
   bindEvents();
-  refreshAuctionState(false);
+  refreshAuctionState(false).finally(() => syncVoiceRoom(true));
 
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
@@ -1774,6 +2650,13 @@
       refreshAuctionState(true);
     }
   }, 2000);
+
+  if (voiceIdlePollTimer) clearInterval(voiceIdlePollTimer);
+  voiceIdlePollTimer = setInterval(() => {
+    if (!document.hidden && currentAuction && !voiceJoined) {
+      syncVoiceRoom(true);
+    }
+  }, 4000);
 
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = setInterval(updateCountdownDisplay, 250);

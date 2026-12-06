@@ -34,8 +34,40 @@ import {
   settleCurrentLot,
   resolveTimerIfElapsed,
   placeTeamBid,
-  sanitizeAuctionForClient
+  sanitizeAuctionForClient,
+  sanitizePlayerPhoto
 } from './_lib/auction-engine.js';
+
+const PEER_ID_RE = /^vp_[a-f0-9]{10,24}$/;
+const VOICE_PEER_TTL_MS = 25000;
+const VOICE_MAX_PEERS = 12;
+
+function resolveVoiceIdentity(ctx, auction, requestedName) {
+  const role = ctx.role === 'management' ? 'management' : ctx.role === 'owner' ? 'owner' : 'audience';
+  const team =
+    role === 'owner' && ctx.claimedTeamId
+      ? (auction.teams || []).find((t) => t.id === ctx.claimedTeamId) || null
+      : null;
+  const teamName = role === 'management' ? 'Management' : team ? team.name : '';
+  const cleaned = sanitizeText(requestedName, 28);
+  const displayName =
+    cleaned ||
+    (role === 'management' ? 'Management' : team ? `${team.name} Owner` : 'Visitor');
+  return { role, teamName, displayName };
+}
+
+async function checkVoiceTableError(resObj, res) {
+  if (resObj.ok) return false;
+  const errTxt = await resObj.text().catch(() => '');
+  if (resObj.status === 404 || /auction_voice_|PGRST205|does not exist/i.test(errTxt)) {
+    res.status(503).json({
+      error: 'Live Voice tables are not set up yet. Run the updated supabase/schema.sql in Supabase SQL Editor.'
+    });
+    return true;
+  }
+  res.status(502).json({ error: `Voice service error: ${errTxt.slice(0, 140)}` });
+  return true;
+}
 
 const authAttemptMap = new Map();
 
@@ -627,6 +659,240 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
+    // 7c. Join Live Voice Chat Room (Visitors, Owners & Management)
+    if (action === 'voice-join') {
+      const peerId = String(body.peerId || '').trim();
+      if (!PEER_ID_RE.test(peerId)) {
+        return res.status(400).json({ error: 'Invalid voice peer ID.' });
+      }
+      const identity = resolveVoiceIdentity(ctx, auction, body.displayName);
+      const muted = Boolean(body.muted);
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+
+      const peersRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/auction_voice_peers?auction_id=eq.${encodeURIComponent(auction.id)}&select=*`,
+        {
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`
+          }
+        }
+      );
+      if (await checkVoiceTableError(peersRes, res)) return;
+      const existingPeers = await peersRes.json().catch(() => []);
+      const activePeers = (Array.isArray(existingPeers) ? existingPeers : []).filter(
+        (p) => p && nowMs - new Date(p.last_seen).getTime() < VOICE_PEER_TTL_MS
+      );
+
+      if (activePeers.length >= VOICE_MAX_PEERS && !activePeers.some((p) => p.peer_id === peerId)) {
+        return res.status(429).json({ error: `Voice room is full (max ${VOICE_MAX_PEERS} active participants).` });
+      }
+
+      const row = {
+        peer_id: peerId,
+        auction_id: auction.id,
+        display_name: identity.displayName,
+        role: identity.role,
+        team_name: identity.teamName,
+        muted,
+        last_seen: nowIso
+      };
+
+      const upsertRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/auction_voice_peers?on_conflict=peer_id`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=representation'
+          },
+          body: JSON.stringify(row)
+        }
+      );
+      if (await checkVoiceTableError(upsertRes, res)) return;
+
+      const updatedPeers = [...activePeers.filter((p) => p.peer_id !== peerId), row];
+      return res.status(200).json({ success: true, self: row, peers: updatedPeers });
+    }
+
+    // 7d. Sync Voice Room Peers & Pending WebRTC Signals (Offer/Answer)
+    if (action === 'voice-sync') {
+      const peerId = String(body.peerId || '').trim();
+      const hasPeer = Boolean(peerId && PEER_ID_RE.test(peerId));
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      let kicked = false;
+
+      if (hasPeer) {
+        const patchBody = { last_seen: nowIso };
+        if (body.muted !== undefined) patchBody.muted = Boolean(body.muted);
+        const hbRes = await fetch(
+          `${SUPABASE_URL}/rest/v1/auction_voice_peers?peer_id=eq.${encodeURIComponent(peerId)}&auction_id=eq.${encodeURIComponent(auction.id)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              apikey: supabaseKey,
+              Authorization: `Bearer ${supabaseKey}`,
+              'Content-Type': 'application/json',
+              Prefer: 'return=representation'
+            },
+            body: JSON.stringify(patchBody)
+          }
+        );
+        if (await checkVoiceTableError(hbRes, res)) return;
+        const hbRows = await hbRes.json().catch(() => []);
+        if (!Array.isArray(hbRows) || hbRows.length === 0) {
+          kicked = true;
+        }
+      }
+
+      const peersRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/auction_voice_peers?auction_id=eq.${encodeURIComponent(auction.id)}&select=*`,
+        {
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`
+          }
+        }
+      );
+      if (await checkVoiceTableError(peersRes, res)) return;
+      const allPeers = await peersRes.json().catch(() => []);
+      const activePeers = (Array.isArray(allPeers) ? allPeers : []).filter(
+        (p) => p && nowMs - new Date(p.last_seen).getTime() < VOICE_PEER_TTL_MS
+      );
+
+      let deliveredSignals = [];
+      if (hasPeer && !kicked) {
+        const sigRes = await fetch(
+          `${SUPABASE_URL}/rest/v1/auction_voice_signals?auction_id=eq.${encodeURIComponent(auction.id)}&to_peer=eq.${encodeURIComponent(peerId)}&select=*`,
+          {
+            headers: {
+              apikey: supabaseKey,
+              Authorization: `Bearer ${supabaseKey}`
+            }
+          }
+        );
+        if (await checkVoiceTableError(sigRes, res)) return;
+        const rawSignals = await sigRes.json().catch(() => []);
+        if (Array.isArray(rawSignals) && rawSignals.length > 0) {
+          deliveredSignals = rawSignals.filter(
+            (s) => !s.created_at || nowMs - new Date(s.created_at).getTime() < 45000
+          );
+          await fetch(
+            `${SUPABASE_URL}/rest/v1/auction_voice_signals?auction_id=eq.${encodeURIComponent(auction.id)}&to_peer=eq.${encodeURIComponent(peerId)}`,
+            {
+              method: 'DELETE',
+              headers: {
+                apikey: supabaseKey,
+                Authorization: `Bearer ${supabaseKey}`
+              }
+            }
+          ).catch(() => {});
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        kicked,
+        peers: activePeers,
+        signals: deliveredSignals
+      });
+    }
+
+    // 7e. Send WebRTC SDP Signal (Offer / Answer) to Remote Peer
+    if (action === 'voice-signal') {
+      const fromPeer = String(body.peerId || '').trim();
+      const toPeer = String(body.toPeer || '').trim();
+      const signalType = String(body.signalType || '').trim();
+      const payload = body.payload;
+
+      if (!PEER_ID_RE.test(fromPeer) || !PEER_ID_RE.test(toPeer) || fromPeer === toPeer) {
+        return res.status(400).json({ error: 'Invalid voice peer identifiers.' });
+      }
+      if (signalType !== 'offer' && signalType !== 'answer') {
+        return res.status(400).json({ error: 'Invalid voice signal type.' });
+      }
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        payload.type !== signalType ||
+        typeof payload.sdp !== 'string' ||
+        payload.sdp.length === 0 ||
+        payload.sdp.length > 16000
+      ) {
+        return res.status(400).json({ error: 'Invalid or oversized WebRTC SDP payload.' });
+      }
+
+      // Confirm sender is actively registered in this voice room
+      const chkRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/auction_voice_peers?peer_id=eq.${encodeURIComponent(fromPeer)}&auction_id=eq.${encodeURIComponent(auction.id)}&select=peer_id`,
+        {
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`
+          }
+        }
+      );
+      if (await checkVoiceTableError(chkRes, res)) return;
+      const chkRows = await chkRes.json().catch(() => []);
+      if (!Array.isArray(chkRows) || chkRows.length === 0) {
+        return res.status(403).json({ error: 'Join the voice room before sending signals.' });
+      }
+
+      const insRes = await fetch(`${SUPABASE_URL}/rest/v1/auction_voice_signals`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal'
+        },
+        body: JSON.stringify({
+          auction_id: auction.id,
+          from_peer: fromPeer,
+          to_peer: toPeer,
+          signal_type: signalType,
+          payload: { type: payload.type, sdp: payload.sdp }
+        })
+      });
+      if (await checkVoiceTableError(insRes, res)) return;
+
+      return res.status(200).json({ success: true });
+    }
+
+    // 7f. Leave Voice Chat Room cleanly
+    if (action === 'voice-leave') {
+      const peerId = String(body.peerId || '').trim();
+      if (!PEER_ID_RE.test(peerId)) {
+        return res.status(400).json({ error: 'Invalid voice peer ID.' });
+      }
+      const delPeerRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/auction_voice_peers?peer_id=eq.${encodeURIComponent(peerId)}&auction_id=eq.${encodeURIComponent(auction.id)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`
+          }
+        }
+      );
+      if (await checkVoiceTableError(delPeerRes, res)) return;
+      await Promise.all([
+        fetch(
+          `${SUPABASE_URL}/rest/v1/auction_voice_signals?auction_id=eq.${encodeURIComponent(auction.id)}&to_peer=eq.${encodeURIComponent(peerId)}`,
+          { method: 'DELETE', headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        ).catch(() => {}),
+        fetch(
+          `${SUPABASE_URL}/rest/v1/auction_voice_signals?auction_id=eq.${encodeURIComponent(auction.id)}&from_peer=eq.${encodeURIComponent(peerId)}`,
+          { method: 'DELETE', headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        ).catch(() => {})
+      ]);
+      return res.status(200).json({ success: true });
+    }
+
     // ==================== MANAGEMENT-ONLY ACTIONS BELOW ====================
     if (ctx.role !== 'management') {
       return res.status(403).json({ error: 'Management password required for this action.' });
@@ -786,6 +1052,10 @@ export default async function handler(req, res) {
             ? Math.max(0, Math.floor(Number(item.customBasePrice)))
             : null;
         const prevPrice = Math.max(0, Math.floor(Number(item?.previousPrice) || 0));
+        const photoCheck = sanitizePlayerPhoto(item?.photoUrl);
+        if (!photoCheck.ok) {
+          return res.status(400).json({ error: photoCheck.error });
+        }
 
         players.push({
           id: 'pl_' + crypto.randomBytes(5).toString('hex'),
@@ -794,6 +1064,7 @@ export default async function handler(req, res) {
           role: sanitizeText(item?.role || 'Flex', 32) || 'Flex',
           activeSkill: sanitizeText(item?.activeSkill || '', 40),
           loadout: sanitizeText(item?.loadout || '', 40),
+          photoUrl: photoCheck.value,
           customBasePrice: customRaw !== null && Number.isFinite(customRaw) ? customRaw : null,
           previousTeamId: matchedPrev ? matchedPrev.id : null,
           previousTeamName: matchedPrev ? matchedPrev.name : '',
@@ -812,7 +1083,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
-    // 12. Edit Player (Including Base Price, Skill, Previous Team, Retention / Manual Roster Assignment!)
+    // 12. Edit Player (Including Base Price, Skill, Photo, Previous Team, Retention / Manual Roster Assignment!)
     if (action === 'edit-player') {
       const playerId = sanitizeText(body.playerId || '', 64);
       const players = Array.isArray(auction.players) ? [...auction.players] : [];
@@ -829,6 +1100,13 @@ export default async function handler(req, res) {
       if (body.role !== undefined) player.role = sanitizeText(body.role, 32) || 'Flex';
       if (body.activeSkill !== undefined) player.activeSkill = sanitizeText(body.activeSkill, 40);
       if (body.loadout !== undefined) player.loadout = sanitizeText(body.loadout, 40);
+      if (body.photoUrl !== undefined) {
+        const photoCheck = sanitizePlayerPhoto(body.photoUrl);
+        if (!photoCheck.ok) {
+          return res.status(400).json({ error: photoCheck.error });
+        }
+        player.photoUrl = photoCheck.value;
+      }
       if (body.customBasePrice !== undefined) {
         player.customBasePrice =
           body.customBasePrice === '' || body.customBasePrice === null
@@ -1102,6 +1380,36 @@ export default async function handler(req, res) {
 
       auction = await persistAuction(auction, supabaseKey);
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+    }
+
+    // 14b. Management Kick Participant from Voice Room
+    if (action === 'voice-kick') {
+      const targetPeerId = String(body.targetPeerId || '').trim();
+      if (!PEER_ID_RE.test(targetPeerId)) {
+        return res.status(400).json({ error: 'Invalid target peer ID.' });
+      }
+      const delRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/auction_voice_peers?peer_id=eq.${encodeURIComponent(targetPeerId)}&auction_id=eq.${encodeURIComponent(auction.id)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`
+          }
+        }
+      );
+      if (await checkVoiceTableError(delRes, res)) return;
+      await Promise.all([
+        fetch(
+          `${SUPABASE_URL}/rest/v1/auction_voice_signals?auction_id=eq.${encodeURIComponent(auction.id)}&to_peer=eq.${encodeURIComponent(targetPeerId)}`,
+          { method: 'DELETE', headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        ).catch(() => {}),
+        fetch(
+          `${SUPABASE_URL}/rest/v1/auction_voice_signals?auction_id=eq.${encodeURIComponent(auction.id)}&from_peer=eq.${encodeURIComponent(targetPeerId)}`,
+          { method: 'DELETE', headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        ).catch(() => {})
+      ]);
+      return res.status(200).json({ success: true });
     }
 
     // 15. Delete Entire Auction

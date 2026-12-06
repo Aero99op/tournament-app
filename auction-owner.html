@@ -32,12 +32,25 @@
     </div>
 
     <div class="auc-header-right">
+      <button type="button" class="auc-btn-ghost" id="btn-header-voice-jump" title="Open Live Voice Chat">Voice (<span id="hdr-voice-count">0</span>)</button>
       <button type="button" class="auc-btn-ghost" id="btn-toggle-sound" aria-pressed="true" title="Toggle Broadcast Sound Effects">Sound: ON</button>
       <div class="auc-role-badge audience" id="auc-role-badge">UNCLAIMED</div>
       <button type="button" class="auc-btn-emerald" id="btn-open-owner-modal">Claim / Switch Team</button>
       <button type="button" class="auc-btn-danger-sm" id="btn-auc-logout" style="display:none;">Release Team</button>
     </div>
   </header>
+
+  <div class="auc-voice-mini-bar" id="auc-voice-mini-bar" style="display:none;">
+    <div class="auc-voice-mini-left">
+      <span class="auc-voice-pulse-dot"></span>
+      <strong>VOICE LIVE</strong>
+      <span id="auc-voice-mini-count">1 in room</span>
+    </div>
+    <div class="auc-voice-mini-actions">
+      <button type="button" class="auc-btn-outline" id="btn-mini-voice-mute">Mute Mic</button>
+      <button type="button" class="auc-btn-danger-sm" id="btn-mini-voice-leave">Leave</button>
+    </div>
+  </div>
 
   <main class="auc-main">
     <!-- EMPTY STATE (WHEN NO AUCTION EXISTS YET) -->
@@ -110,37 +123,62 @@
                   </div>
 
                   <div class="auc-spotlight-active" id="auc-spotlight-active" style="display:none;">
-                    <div class="auc-player-identity">
-                      <div class="auc-player-avatar" id="auc-cur-avatar">P</div>
-                      <div class="auc-player-meta">
-                        <div class="auc-player-tags">
-                          <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
-                          <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM ELIGIBLE</span>
+                    <div class="auc-trump-layout">
+                      <article class="auc-trump-card tier-base" id="auc-trump-card">
+                        <div class="tc-trump-top">
+                          <span class="tc-lot-badge" id="auc-cur-lot-badge">LOT #01</span>
+                          <div class="tc-top-badges">
+                            <span class="auc-tag-role" id="auc-cur-role">FLEX</span>
+                            <span class="auc-tag-rtm" id="auc-cur-rtm-tag" style="display:none;">RTM</span>
+                          </div>
                         </div>
-                        <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
-                        <div class="auc-player-sub">
-                          <span>UID: <strong id="auc-cur-uid">-</strong></span>
-                          <span id="auc-cur-skill-wrap">&bull; Skill: <strong id="auc-cur-skill">-</strong></span>
-                          <span id="auc-cur-loadout-wrap">&bull; Loadout: <strong id="auc-cur-loadout">-</strong></span>
+                        <div class="tc-trump-portrait">
+                          <img id="auc-cur-photo-img" class="tc-trump-photo" src="" alt="Player Portrait" style="display:none;">
+                          <div class="auc-player-avatar tc-trump-monogram" id="auc-cur-avatar">P</div>
+                          <div class="tc-portrait-scrim"></div>
+                          <div class="tc-trump-nameplate">
+                            <h2 class="auc-player-name" id="auc-cur-name">Player Name</h2>
+                            <div class="tc-trump-uid">UID: <strong id="auc-cur-uid">-</strong></div>
+                          </div>
                         </div>
-                        <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
-                      </div>
-                    </div>
+                        <div class="tc-trump-stats">
+                          <div class="tc-stat-cell">
+                            <span>ACTIVE SKILL</span>
+                            <strong id="auc-cur-skill">-</strong>
+                          </div>
+                          <div class="tc-stat-cell">
+                            <span>LOADOUT</span>
+                            <strong id="auc-cur-loadout">-</strong>
+                          </div>
+                          <div class="tc-stat-cell">
+                            <span>BASE PRICE</span>
+                            <strong id="auc-cur-card-base">2,000</strong>
+                          </div>
+                          <div class="tc-stat-cell">
+                            <span>PREV FRANCHISE</span>
+                            <strong id="auc-cur-prev-stat">Fresh</strong>
+                          </div>
+                        </div>
+                      </article>
 
-                    <div class="auc-bid-telemetry">
-                      <div class="auc-telemetry-box">
-                        <span class="t-label">BASE PRICE</span>
-                        <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
-                      </div>
-                      <div class="auc-telemetry-box highlight" id="auc-bid-highlight-box">
-                        <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
-                        <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
-                        <span class="t-sub" id="auc-cur-leader">No bids yet</span>
-                      </div>
-                      <div class="auc-telemetry-box">
-                        <span class="t-label">NEXT VALID BID</span>
-                        <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
-                        <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+                      <div class="auc-trump-telemetry-col">
+                        <div class="auc-player-prev" id="auc-cur-prev-team" style="display:none;"></div>
+                        <div class="auc-bid-telemetry">
+                          <div class="auc-telemetry-box">
+                            <span class="t-label">BASE PRICE</span>
+                            <strong class="t-val" id="auc-cur-base">2,000 PTS</strong>
+                          </div>
+                          <div class="auc-telemetry-box highlight" id="auc-bid-highlight-box">
+                            <span class="t-label" id="auc-cur-bid-label">CURRENT HIGHEST BID</span>
+                            <strong class="t-val gold" id="auc-cur-bid">2,000 PTS</strong>
+                            <span class="t-sub" id="auc-cur-leader">No bids yet</span>
+                          </div>
+                          <div class="auc-telemetry-box">
+                            <span class="t-label">NEXT VALID BID</span>
+                            <strong class="t-val cyan" id="auc-cur-next-bid">2,000 PTS</strong>
+                            <span class="t-sub" id="auc-cur-slab-note">Opening Bid</span>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -213,6 +251,27 @@
             <div class="auc-bid-feed" id="auc-bid-feed">
               <div class="auc-muted-empty">No bids placed in this lot yet.</div>
             </div>
+          </div>
+
+          <div class="auc-panel auc-voice-panel" id="auc-voice-panel">
+            <div class="auc-panel-head">
+              <h3>Live Voice Room</h3>
+              <span class="auc-pill-muted" id="auc-voice-count-pill">0 Online</span>
+            </div>
+            <div class="auc-voice-join-row" id="auc-voice-join-box">
+              <input type="text" class="auc-input" id="input-voice-name" maxlength="28" placeholder="Your Voice Name (e.g. Visitor / Captain)">
+              <button type="button" class="auc-btn-emerald" id="btn-voice-join">Join Voice</button>
+            </div>
+            <div class="auc-voice-active-controls" id="auc-voice-active-controls" style="display:none;">
+              <button type="button" class="auc-btn-outline" id="btn-voice-mute">Mute Mic</button>
+              <button type="button" class="auc-btn-outline" id="btn-voice-deafen">Deafen: OFF</button>
+              <button type="button" class="auc-btn-danger-sm" id="btn-voice-leave">Leave</button>
+            </div>
+            <div class="auc-voice-status-note" id="auc-voice-status-note">Open voice channel — Visitors, Owners &amp; Management can talk live.</div>
+            <div class="auc-voice-peers-list" id="auc-voice-peers-list">
+              <div class="auc-muted-empty">No one in voice yet. Click Join Voice to start talking.</div>
+            </div>
+            <div id="auc-voice-audio-sink" style="display:none;"></div>
           </div>
 
           <div class="auc-panel">
