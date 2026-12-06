@@ -241,12 +241,21 @@
     syncInFlight = true;
     const startEpoch = mutationEpoch;
     try {
-      const targetId = currentAuction?.id || getUrlAuctionId();
+      const urlId = getUrlAuctionId();
+      const targetId = PORTAL_MODE === 'management' ? (currentAuction?.id || urlId) : (urlId || currentAuction?.id);
       let data;
       try {
         data = await apiGetAuction(targetId);
       } catch (err) {
         if (err && err.status === 404 && targetId) {
+          if (PORTAL_MODE !== 'management' && urlId) {
+            currentAuction = null;
+            globalViewerRole = 'audience';
+            renderAll();
+            setSyncPillState('reconnecting', 'ROOM NOT FOUND');
+            if (!silent) showToast('This auction link is invalid or has been deleted.', 'error');
+            return;
+          }
           clearUrlAuctionId();
           currentAuction = null;
           data = await apiGetAuction('');
@@ -919,7 +928,7 @@
     const ownerGate = document.getElementById('owner-claim-gate');
     const gateTeamSel = document.getElementById('gate-owner-team');
 
-    if (selector && document.activeElement !== selector) {
+    if (PORTAL_MODE === 'management' && selector && document.activeElement !== selector) {
       if (auctionSummaries.length === 0) {
         selector.innerHTML = '<option value="">No Auctions</option>';
       } else {
@@ -930,9 +939,6 @@
           )
           .join('');
       }
-    }
-    if (selector && PORTAL_MODE === 'audience') {
-      selector.classList.toggle('is-single-room', auctionSummaries.length <= 1);
     }
 
     if (lockRoomSel && document.activeElement !== lockRoomSel) {
@@ -3312,6 +3318,7 @@
     });
 
     document.getElementById('auc-room-selector')?.addEventListener('change', async (e) => {
+      if (PORTAL_MODE !== 'management') return;
       const id = e.target.value;
       if (!id) return;
       try {

@@ -486,8 +486,11 @@ export default async function handler(req, res) {
       if (resolved.changed) {
         auction = await persistAuction(resolved.auction, supabaseKey);
       }
-      const summaries = await listAuctionsSummary(supabaseKey);
       const ctx = getAuctionAuthContext(req, auction.id, preferredPortal);
+      const isMgmtViewer = preferredPortal === 'management' || ctx.role === 'management';
+      const summaries = isMgmtViewer
+        ? await listAuctionsSummary(supabaseKey)
+        : [{ id: auction.id, title: auction.title, status: auction.status, updated_at: auction.updated_at }];
       return res.status(200).json({
         auction: sanitizeAuctionForClient(auction, ctx),
         auctions: summaries,

@@ -1677,6 +1677,7 @@ test('Mega Auction: 60s Default Timer, Dual-Cookie Portal Isolation, Scoped Logo
     assert.equal(getAsOwner.statusCode, 200);
     assert.equal(getAsOwner.body.auction.viewerRole, 'owner');
     assert.equal(getAsOwner.body.auction.claimedTeamId, alphaTeam.id);
+    assert.deepEqual(getAsOwner.body.auctions.map((a) => a.id), [liveRoomId]);
 
     const getAsAudience = createRes();
     await auctionHandler(
@@ -1691,6 +1692,7 @@ test('Mega Auction: 60s Default Timer, Dual-Cookie Portal Isolation, Scoped Logo
     assert.equal(getAsAudience.statusCode, 200);
     assert.equal(getAsAudience.body.auction.viewerRole, 'audience');
     assert.equal(getAsAudience.body.auction.claimedTeamId, null);
+    assert.deepEqual(getAsAudience.body.auctions.map((a) => a.id), [liveRoomId]);
 
     const getAsMgmt = createRes();
     await auctionHandler(
@@ -1704,6 +1706,8 @@ test('Mega Auction: 60s Default Timer, Dual-Cookie Portal Isolation, Scoped Logo
     );
     assert.equal(getAsMgmt.statusCode, 200);
     assert.equal(getAsMgmt.body.auction.viewerRole, 'management');
+    assert.ok(getAsMgmt.body.auctions.some((a) => a.id === setupRoomId));
+    assert.ok(getAsMgmt.body.auctions.some((a) => a.id === liveRoomId));
 
     // Place bid as claimed owner even while vtx_auc_mgmt cookie is also present
     const bidRes = createRes();
