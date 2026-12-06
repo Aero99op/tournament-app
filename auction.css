@@ -2748,6 +2748,136 @@ div.auc-pool-search input {
   min-width: 0;
 }
 
+/* ==================== PLAYER EXPORT & AUTO-FILL IMPORT ==================== */
+.auc-pl-io-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--bg-card-inset);
+  border: 1px solid rgba(34, 211, 238, 0.22);
+}
+
+.auc-pl-io-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.auc-pl-io-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.auc-pl-import-file-block {
+  margin-bottom: 10px;
+}
+
+.auc-pl-import-preview {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(10, 16, 28, 0.9);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.auc-pl-import-preview.is-error {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.08);
+}
+
+.auc-pl-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--emerald-bright);
+  margin-bottom: 6px;
+}
+
+.auc-pl-import-preview.is-error .auc-pl-preview-head {
+  color: var(--rose-bright);
+  margin-bottom: 0;
+}
+
+.auc-pl-preview-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.auc-pl-preview-warn {
+  margin: 6px 0 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--gold-bright);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.auc-pl-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.auc-pl-preview-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  font-size: 11.5px;
+}
+
+.auc-pl-preview-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.auc-pl-preview-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.auc-pl-import-footer {
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.auc-pl-skip-dup-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 /* ==================== LIVE AUCTION CHAT ==================== */
 .auc-chat-panel {
   border-color: rgba(16, 185, 129, 0.24);
@@ -3894,6 +4024,11 @@ body[data-portal="audience"].aud-focus-mode .auc-side-column {
   #input-chat-name,
   #input-chat-msg,
   #btn-chat-send,
+  #btn-mgmt-export-players-csv,
+  #btn-mgmt-export-players-json,
+  #btn-mgmt-copy-players-csv,
+  #btn-mgmt-import-bulk,
+  #mgmt-pl-import-file,
   .auc-hammer-grid button {
     min-height: 44px;
   }

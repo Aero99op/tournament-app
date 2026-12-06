@@ -54,6 +54,8 @@
   let pendingCplLogo = null;
   let brandingFormPopulatedSig = '';
   let appliedBrandingSig = '';
+  let pendingImportFilePlayers = null;
+  let pendingImportFileName = '';
 
   // Live Auction Chat State
   let chatSending = false;
@@ -2217,6 +2219,10 @@
       }
       renderBrandingPreviewCard(brandingData);
     }
+
+    if (pendingImportFilePlayers || document.getElementById('mgmt-pl-bulk')?.value?.trim()) {
+      updateBulkImportPreview();
+    }
   }
 
   function readBrandingFormDraft() {
@@ -2440,7 +2446,22 @@
     setElVal('edit-pl-id', p.id);
     setElVal('edit-pl-name', p.name || '');
     setElVal('edit-pl-uid', p.uid || '');
-    setElVal('edit-pl-role', p.role || 'Flex');
+    const roleSel = document.getElementById('edit-pl-role');
+    if (roleSel) {
+      const targetRole = String(p.role || 'Flex').trim() || 'Flex';
+      const existingOpt = Array.from(roleSel.options).find(
+        (opt) => opt.value.toLowerCase() === targetRole.toLowerCase()
+      );
+      if (existingOpt) {
+        roleSel.value = existingOpt.value;
+      } else {
+        const customOpt = document.createElement('option');
+        customOpt.value = targetRole;
+        customOpt.textContent = targetRole;
+        roleSel.appendChild(customOpt);
+        roleSel.value = targetRole;
+      }
+    }
     setElVal('edit-pl-skill', p.activeSkill || '');
     setElVal('edit-pl-loadout', p.loadout || '');
     setElVal('edit-pl-base', p.customBasePrice ?? '');
@@ -2455,6 +2476,468 @@
     setUploadPreview('edit-pl-photo-preview', 'btn-edit-pl-photo-clear', p.photoUrl || '');
     setElDisplay('edit-player-error', 'none');
     document.getElementById('modal-edit-player')?.classList.add('show');
+  }
+
+  function csvEscapeCell(val) {
+    const s = String(val ?? '');
+    if (/[",\r\n]/.test(s) || /^\s|\s$/.test(s)) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  function getOrderedPoolPlayers() {
+    const list = Array.isArray(currentAuction?.players) ? currentAuction.players : [];
+    return list
+      .map((p, idx) => ({ p, idx }))
+      .sort((a, b) => {
+        const oa = Number.isFinite(Number(a.p?.orderIndex)) ? Number(a.p.orderIndex) : a.idx;
+        const ob = Number.isFinite(Number(b.p?.orderIndex)) ? Number(b.p.orderIndex) : b.idx;
+        return oa !== ob ? oa - ob : a.idx - b.idx;
+      })
+      .map((entry) => entry.p);
+  }
+
+  function buildExportPlayerObjects() {
+    const teams = Array.isArray(currentAuction?.teams) ? currentAuction.teams : [];
+    const teamById = new Map(teams.map((t) => [t.id, t]));
+    return getOrderedPoolPlayers().map((p) => {
+      const matchedPrev = p.previousTeamId ? teamById.get(p.previousTeamId) : null;
+      const customRaw =
+        p.customBasePrice !== null && p.customBasePrice !== undefined && p.customBasePrice !== ''
+          ? Math.max(0, Math.floor(Number(p.customBasePrice)))
+          : null;
+      return {
+        name: String(p.name || '').trim(),
+        uid: String(p.uid || '').trim(),
+        role: String(p.role || 'Flex').trim() || 'Flex',
+        activeSkill: String(p.activeSkill || '').trim(),
+        loadout: String(p.loadout || '').trim(),
+        customBasePrice: customRaw !== null && Number.isFinite(customRaw) ? customRaw : null,
+        previousTeamName: matchedPrev ? matchedPrev.name : String(p.previousTeamName || '').trim(),
+        previousTeamTag: matchedPrev ? (matchedPrev.tag || '') : '',
+        previousPrice: Math.max(0, Math.floor(Number(p.previousPrice) || 0)),
+        photoUrl: typeof p.photoUrl === 'string' ? p.photoUrl : ''
+      };
+    });
+  }
+
+  function formatPlayersAsImportCsv(playerList, includeHeader = true) {
+    const header = ['Name', 'UID', 'Role', 'ActiveSkill', 'Loadout', 'CustomBasePrice', 'PrevTeam', 'PrevPrice'];
+    const rows = includeHeader ? [header] : [];
+    for (const p of playerList || []) {
+      const baseCell =
+        p.customBasePrice !== null && p.customBasePrice !== undefined && p.customBasePrice !== ''
+          ? String(p.customBasePrice)
+          : '';
+      const prevTeamCell = p.previousTeamName || p.previousTeamRef || p.previousTeamTag || '';
+      const prevPriceCell =
+        p.previousPrice !== null && p.previousPrice !== undefined && p.previousPrice !== ''
+          ? String(p.previousPrice)
+          : '0';
+      rows.push([
+        p.name || '',
+        p.uid || '',
+        p.role || 'Flex',
+        p.activeSkill || '',
+        p.loadout || '',
+        baseCell,
+        prevTeamCell,
+        prevPriceCell
+      ]);
+    }
+    return rows.map((r) => r.map(csvEscapeCell).join(',')).join('\n');
+  }
+
+  function triggerFileDownload(content, mimeType, fileName) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportPlayersCsv() {
+    if (!currentAuction) return;
+    const list = buildExportPlayerObjects();
+    if (!list.length) {
+      showToast('Add at least 1 player to the pool before exporting.', 'error');
+      return;
+    }
+    const csv = '\uFEFF' + formatPlayersAsImportCsv(list, true);
+    const safeTitle = (currentAuction.title || 'auction').replace(/[^a-z0-9]/gi, '_');
+    triggerFileDownload(csv, 'text/csv;charset=utf-8;', `${safeTitle}_players.csv`);
+    showToast(`Exported ${list.length} player(s) as import-ready CSV.`, 'success');
+  }
+
+  function exportPlayersJson() {
+    if (!currentAuction) return;
+    const list = buildExportPlayerObjects();
+    if (!list.length) {
+      showToast('Add at least 1 player to the pool before exporting.', 'error');
+      return;
+    }
+    const photoCount = list.filter((p) => p.photoUrl && p.photoUrl.startsWith('data:image/')).length;
+    const payload = {
+      format: 'vortex-auction-players',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      sourceAuctionTitle: currentAuction.title || '',
+      playerCount: list.length,
+      players: list
+    };
+    const safeTitle = (currentAuction.title || 'auction').replace(/[^a-z0-9]/gi, '_');
+    triggerFileDownload(JSON.stringify(payload, null, 2), 'application/json;charset=utf-8;', `${safeTitle}_players.json`);
+    showToast(`Exported ${list.length} player(s) JSON (${photoCount} with photos).`, 'success');
+  }
+
+  async function copyPlayersCsv() {
+    if (!currentAuction) return;
+    const list = buildExportPlayerObjects();
+    if (!list.length) {
+      showToast('No players in pool to copy.', 'error');
+      return;
+    }
+    const csvText = formatPlayersAsImportCsv(list, true);
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(csvText);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch (e) {
+      const tmp = document.createElement('textarea');
+      tmp.value = csvText;
+      tmp.style.position = 'fixed';
+      tmp.style.opacity = '0';
+      document.body.appendChild(tmp);
+      tmp.focus();
+      tmp.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(tmp);
+      if (!ok) {
+        showToast('Could not copy CSV to clipboard.', 'error');
+        return;
+      }
+    }
+    showToast(`Copied ${list.length} player(s) CSV to clipboard.`, 'success');
+  }
+
+  function parseClientFlexibleNonNegInt(raw, allowNull = false) {
+    if (raw === null || raw === undefined) return allowNull ? null : 0;
+    const cleaned = String(raw).replace(/[,\s]/g, '');
+    if (!cleaned) return allowNull ? null : 0;
+    const num = Math.floor(Number(cleaned));
+    if (Number.isFinite(num) && num >= 0) return num;
+    return allowNull ? null : 0;
+  }
+
+  function parseClientCsvRows(rawText) {
+    const input = String(rawText || '').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (input[i + 1] === '"') {
+            cell += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cell += ch;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        if (!cell.trim()) {
+          cell = '';
+          inQuotes = true;
+        } else {
+          cell += ch;
+        }
+      } else if (ch === ',') {
+        row.push(cell.trim());
+        cell = '';
+      } else if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && input[i + 1] === '\n') i++;
+        row.push(cell.trim());
+        if (row.some(Boolean)) rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+
+    row.push(cell.trim());
+    if (row.some(Boolean)) rows.push(row);
+    return rows;
+  }
+
+  const CLIENT_CSV_HEADER_ALIASES = {
+    name: 'name',
+    player: 'name',
+    playername: 'name',
+    ign: 'name',
+    uid: 'uid',
+    ingameuid: 'uid',
+    playerid: 'uid',
+    id: 'uid',
+    gameid: 'uid',
+    role: 'role',
+    playerrole: 'role',
+    position: 'role',
+    activeskill: 'activeSkill',
+    skill: 'activeSkill',
+    character: 'activeSkill',
+    characterskill: 'activeSkill',
+    loadout: 'loadout',
+    loadoutitem: 'loadout',
+    item: 'loadout',
+    custombaseprice: 'customBasePrice',
+    baseprice: 'customBasePrice',
+    custombase: 'customBasePrice',
+    base: 'customBasePrice',
+    prevteam: 'previousTeamRef',
+    previousteam: 'previousTeamRef',
+    previousteamname: 'previousTeamRef',
+    prevfranchise: 'previousTeamRef',
+    previousfranchise: 'previousTeamRef',
+    rtmteam: 'previousTeamRef',
+    team: 'previousTeamRef',
+    prevteamtag: 'previousTeamTag',
+    previousteamtag: 'previousTeamTag',
+    prevprice: 'previousPrice',
+    previousprice: 'previousPrice',
+    prevseasonprice: 'previousPrice',
+    previousseasonprice: 'previousPrice',
+    finalprice: 'previousPrice',
+    photourl: 'photoUrl',
+    photo: 'photoUrl',
+    avatar: 'photoUrl'
+  };
+
+  function normalizeClientCsvHeader(cell) {
+    const k = String(cell || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return CLIENT_CSV_HEADER_ALIASES[k] || null;
+  }
+
+  function parseClientImportPlayers(rawText, fileName = '') {
+    const trimmed = String(rawText || '').replace(/^\uFEFF/, '').trim();
+    if (!trimmed) return { players: [], format: 'empty', error: '' };
+
+    const looksJson = trimmed.startsWith('{') || trimmed.startsWith('[') || /\.json$/i.test(String(fileName || ''));
+    if (trimmed.startsWith('{') || trimmed.startsWith('[') || (looksJson && !trimmed.includes('\n') && !trimmed.includes(','))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.players) ? parsed.players : null;
+        if (!arr) {
+          return { players: [], format: 'json', error: 'JSON must be a players array or { players: [...] } object.' };
+        }
+        const players = arr
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => ({
+            name: String(item.name || item.playerName || '').trim().slice(0, 50),
+            uid: String(item.uid || item.id || '').trim().slice(0, 32),
+            role: String(item.role || 'Flex').trim().slice(0, 32) || 'Flex',
+            activeSkill: String(item.activeSkill || item.skill || '').trim().slice(0, 40),
+            loadout: String(item.loadout || '').trim().slice(0, 40),
+            customBasePrice: parseClientFlexibleNonNegInt(item.customBasePrice ?? item.basePrice, true),
+            previousTeamId: String(item.previousTeamId || '').trim().slice(0, 64),
+            previousTeamRef: String(item.previousTeamRef || item.previousTeamName || item.prevTeam || '').trim().slice(0, 50),
+            previousTeamName: String(item.previousTeamName || item.prevTeam || '').trim().slice(0, 50),
+            previousTeamTag: String(item.previousTeamTag || item.prevTeamTag || '').trim().slice(0, 16),
+            previousPrice: parseClientFlexibleNonNegInt(item.previousPrice ?? item.prevPrice, false),
+            photoUrl: typeof item.photoUrl === 'string' ? item.photoUrl : ''
+          }))
+          .filter((item) => Boolean(item.name));
+        return { players, format: 'json', error: '' };
+      } catch (e) {
+        return { players: [], format: 'json', error: 'Invalid JSON syntax. Please check the exported JSON file.' };
+      }
+    }
+
+    const rows = parseClientCsvRows(trimmed);
+    if (!rows.length) return { players: [], format: 'csv', error: '' };
+
+    const firstMapped = rows[0].map(normalizeClientCsvHeader);
+    const hasNameCol = firstMapped.includes('name');
+    const recognizedCount = firstMapped.filter(Boolean).length;
+    const isHeaderRow = hasNameCol && (recognizedCount >= 2 || rows[0].length === 1);
+    const dataRows = isHeaderRow ? rows.slice(1) : rows;
+    const posKeys = ['name', 'uid', 'role', 'activeSkill', 'loadout', 'customBasePrice', 'previousTeamRef', 'previousPrice', 'photoUrl'];
+
+    const players = [];
+    for (const cols of dataRows) {
+      const raw = {};
+      if (isHeaderRow) {
+        firstMapped.forEach((key, idx) => {
+          if (!key) return;
+          if (raw[key] === undefined || raw[key] === '') {
+            raw[key] = cols[idx] ?? '';
+          }
+        });
+      } else {
+        posKeys.forEach((key, idx) => {
+          if (cols[idx] !== undefined) raw[key] = cols[idx];
+        });
+      }
+      const name = String(raw.name || '').trim().slice(0, 50);
+      if (!name || name.toLowerCase() === 'name') continue;
+
+      const prevRef = String(raw.previousTeamRef || '').trim().slice(0, 50);
+      const prevTag = String(raw.previousTeamTag || '').trim().slice(0, 16);
+      players.push({
+        name,
+        uid: String(raw.uid || '').trim().slice(0, 32),
+        role: String(raw.role || 'Flex').trim().slice(0, 32) || 'Flex',
+        activeSkill: String(raw.activeSkill || '').trim().slice(0, 40),
+        loadout: String(raw.loadout || '').trim().slice(0, 40),
+        customBasePrice: parseClientFlexibleNonNegInt(raw.customBasePrice, true),
+        previousTeamId: '',
+        previousTeamRef: prevRef,
+        previousTeamName: prevRef,
+        previousTeamTag: prevTag,
+        previousPrice: parseClientFlexibleNonNegInt(raw.previousPrice, false),
+        photoUrl: typeof raw.photoUrl === 'string' ? raw.photoUrl : ''
+      });
+    }
+    return { players, format: 'csv', error: '' };
+  }
+
+  function clearPendingImportFile() {
+    pendingImportFilePlayers = null;
+    pendingImportFileName = '';
+    const fileIn = document.getElementById('mgmt-pl-import-file');
+    if (fileIn) fileIn.value = '';
+    setElDisplay('btn-mgmt-import-file-clear', 'none');
+  }
+
+  function updateBulkImportPreview() {
+    const previewEl = document.getElementById('mgmt-pl-import-preview');
+    const bulkEl = document.getElementById('mgmt-pl-bulk');
+    if (!previewEl) return;
+
+    const rawText = String(bulkEl?.value || '');
+    const hasFile = Array.isArray(pendingImportFilePlayers);
+    if (!hasFile && !rawText.trim()) {
+      previewEl.style.display = 'none';
+      previewEl.classList.remove('is-error');
+      previewEl.innerHTML = '';
+      return;
+    }
+
+    const parsed = hasFile
+      ? { players: pendingImportFilePlayers, format: pendingImportFileName.toLowerCase().endsWith('.json') ? 'json' : 'csv', error: '' }
+      : parseClientImportPlayers(rawText);
+
+    if (parsed.error) {
+      previewEl.style.display = 'block';
+      previewEl.classList.add('is-error');
+      previewEl.innerHTML = `<div class="auc-pl-preview-head"><span>${escapeHtml(parsed.error)}</span></div>`;
+      return;
+    }
+
+    const list = parsed.players || [];
+    if (!list.length) {
+      previewEl.style.display = 'none';
+      previewEl.classList.remove('is-error');
+      previewEl.innerHTML = '';
+      return;
+    }
+
+    previewEl.classList.remove('is-error');
+    previewEl.style.display = 'block';
+
+    const photoCount = list.filter((p) => p.photoUrl && p.photoUrl.startsWith('data:image/')).length;
+    const prevCount = list.filter((p) => p.previousTeamName || p.previousTeamRef || p.previousTeamTag).length;
+    const customBaseCount = list.filter((p) => p.customBasePrice !== null && p.customBasePrice !== undefined && p.customBasePrice !== '').length;
+
+    const teams = Array.isArray(currentAuction?.teams) ? currentAuction.teams : [];
+    const unmatchedTeams = [];
+    const seenUnmatched = new Set();
+    for (const item of list) {
+      const refs = [item.previousTeamId, item.previousTeamRef, item.previousTeamName, item.previousTeamTag]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      if (!refs.length) continue;
+      const matched = refs.some((ref) => {
+        const low = ref.toLowerCase();
+        return teams.some(
+          (t) =>
+            t.id === ref ||
+            String(t.name || '').trim().toLowerCase() === low ||
+            String(t.tag || '').trim().toLowerCase() === low
+        );
+      });
+      if (!matched) {
+        const label = item.previousTeamName || item.previousTeamRef || item.previousTeamTag;
+        const key = label.toLowerCase();
+        if (!seenUnmatched.has(key)) {
+          seenUnmatched.add(key);
+          unmatchedTeams.push(label);
+        }
+      }
+    }
+
+    const sourceTag = hasFile && pendingImportFileName
+      ? `from ${pendingImportFileName}`
+      : parsed.format === 'json'
+      ? 'JSON detected'
+      : 'CSV auto-parsed';
+    const metaParts = [sourceTag];
+    if (photoCount > 0) metaParts.push(`${photoCount} with photos`);
+    if (prevCount > 0) metaParts.push(`${prevCount} with RTM PrevTeam`);
+    if (customBaseCount > 0) metaParts.push(`${customBaseCount} custom base`);
+
+    const warnHtml = unmatchedTeams.length
+      ? `<div class="auc-pl-preview-warn">Unmatched Previous Franchise(s): <strong>${escapeHtml(unmatchedTeams.join(', '))}</strong>. Create those franchise(s) in <em>Teams &amp; Passwords</em> before importing to auto-link RTM rights.</div>`
+      : '';
+
+    const shownRows = list.slice(0, 5).map((p) => {
+      const baseBadge = p.customBasePrice !== null && p.customBasePrice !== undefined ? `Base: ${Number(p.customBasePrice).toLocaleString()}` : 'Rule Base';
+      const prevTeam = p.previousTeamName || p.previousTeamRef || p.previousTeamTag || '';
+      const hasPhoto = Boolean(p.photoUrl && p.photoUrl.startsWith('data:image/'));
+      return `
+        <div class="auc-pl-preview-row">
+          <div class="auc-pl-preview-main">
+            <strong>${escapeHtml(p.name)}</strong>
+            ${p.uid ? `<span class="auc-pill-muted">UID: ${escapeHtml(p.uid)}</span>` : ''}
+            <span class="auc-pill-muted">${escapeHtml(p.role || 'Flex')}</span>
+          </div>
+          <div class="auc-pl-preview-sub">
+            ${p.activeSkill || p.loadout ? `<span>${escapeHtml([p.activeSkill, p.loadout].filter(Boolean).join(' • '))}</span>` : ''}
+            <span>${escapeHtml(baseBadge)}</span>
+            ${prevTeam ? `<span>Prev: ${escapeHtml(prevTeam)}${p.previousPrice ? ` (${Number(p.previousPrice).toLocaleString()})` : ''}</span>` : ''}
+            ${hasPhoto ? '<span class="auc-pill-muted">Photo Ready</span>' : ''}
+          </div>
+        </div>`;
+    }).join('');
+
+    const moreHtml = list.length > 5
+      ? `<div class="auc-pl-preview-meta" style="margin-top:5px;">+ ${list.length - 5} more player(s) ready in queue</div>`
+      : '';
+
+    previewEl.innerHTML = `
+      <div class="auc-pl-preview-head">
+        <span>Ready to import: ${list.length} player(s)</span>
+        <span class="auc-pl-preview-meta">${escapeHtml(metaParts.join(' • '))}</span>
+      </div>
+      ${warnHtml}
+      <div class="auc-pl-preview-list">${shownRows}</div>
+      ${moreHtml}
+    `;
   }
 
   function exportCsvResults() {
@@ -2473,14 +2956,9 @@
         p.viaRtm ? 'YES' : 'NO'
       ]);
     }
-    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(currentAuction.title || 'auction').replace(/[^a-z0-9]/gi, '_')}_results.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const csv = rows.map((r) => r.map(csvEscapeCell).join(',')).join('\n');
+    const safeTitle = (currentAuction.title || 'auction').replace(/[^a-z0-9]/gi, '_');
+    triggerFileDownload('\uFEFF' + csv, 'text/csv;charset=utf-8;', `${safeTitle}_results.csv`);
   }
 
   // EVENT LISTENERS (100% CSP DELEGATED)
@@ -3168,20 +3646,147 @@
       }
     });
 
+    document.getElementById('btn-mgmt-export-players-csv')?.addEventListener('click', exportPlayersCsv);
+    document.getElementById('btn-mgmt-export-players-json')?.addEventListener('click', exportPlayersJson);
+    document.getElementById('btn-mgmt-copy-players-csv')?.addEventListener('click', copyPlayersCsv);
+
+    document.getElementById('mgmt-pl-import-file')?.addEventListener('change', async (e) => {
+      const inputEl = e.target;
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      const isJsonFile = /\.json$/i.test(file.name) || String(file.type || '').toLowerCase().includes('json');
+      const maxBytes = isJsonFile ? 15 * 1024 * 1024 : 2 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        inputEl.value = '';
+        showToast(
+          isJsonFile ? 'JSON file exceeds 15 MB limit.' : 'CSV/TXT file exceeds 2 MB limit.',
+          'error'
+        );
+        return;
+      }
+      try {
+        const text = typeof file.text === 'function'
+          ? await file.text()
+          : await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error('Could not read the selected file.'));
+              reader.readAsText(file);
+            });
+        const parsed = parseClientImportPlayers(text, file.name);
+        if (parsed.error) {
+          clearPendingImportFile();
+          showToast(parsed.error, 'error');
+          updateBulkImportPreview();
+          return;
+        }
+        if (!parsed.players.length) {
+          clearPendingImportFile();
+          showToast('No valid players found in the selected file.', 'error');
+          updateBulkImportPreview();
+          return;
+        }
+        setElVal('mgmt-pl-bulk', formatPlayersAsImportCsv(parsed.players, true));
+        pendingImportFilePlayers = parsed.players;
+        pendingImportFileName = file.name;
+        setElDisplay('btn-mgmt-import-file-clear', 'inline-flex');
+        updateBulkImportPreview();
+        const photoNote = parsed.players.some((p) => p.photoUrl && p.photoUrl.startsWith('data:image/'))
+          ? ' (photos preserved from JSON)'
+          : '';
+        showToast(`Loaded ${parsed.players.length} player(s) from ${file.name}${photoNote} — click Import Players to add.`, 'success');
+      } catch (err) {
+        clearPendingImportFile();
+        showToast(err?.message || 'Could not read selected player file.', 'error');
+        updateBulkImportPreview();
+      }
+    });
+
+    document.getElementById('btn-mgmt-import-file-clear')?.addEventListener('click', () => {
+      clearPendingImportFile();
+      setElVal('mgmt-pl-bulk', '');
+      updateBulkImportPreview();
+    });
+
+    document.getElementById('mgmt-pl-bulk')?.addEventListener('input', () => {
+      if (pendingImportFilePlayers) {
+        clearPendingImportFile();
+      }
+      updateBulkImportPreview();
+    });
+
     document.getElementById('btn-mgmt-import-bulk')?.addEventListener('click', async () => {
       if (!currentAuction) return;
-      const bulkText = document.getElementById('mgmt-pl-bulk')?.value || '';
+      const skipDuplicates = Boolean(document.getElementById('mgmt-pl-skip-duplicates')?.checked);
+      const rawBulk = document.getElementById('mgmt-pl-bulk')?.value || '';
+      let listToImport = null;
+      if (Array.isArray(pendingImportFilePlayers)) {
+        listToImport = pendingImportFilePlayers;
+      } else {
+        const parsed = parseClientImportPlayers(rawBulk);
+        if (parsed.error) {
+          showToast(parsed.error, 'error');
+          return;
+        }
+        listToImport = parsed.players;
+      }
+
+      if (!listToImport || !listToImport.length) {
+        showToast('Upload a CSV/JSON file or paste player lines before importing.', 'error');
+        return;
+      }
+
+      const chunks = [];
+      let curChunk = [];
+      let curBytes = 0;
+      for (const item of listToImport) {
+        const itemBytes = JSON.stringify(item).length + 2;
+        if (curChunk.length > 0 && (curChunk.length >= 100 || curBytes + itemBytes > 2200000)) {
+          chunks.push(curChunk);
+          curChunk = [];
+          curBytes = 0;
+        }
+        curChunk.push(item);
+        curBytes += itemBytes;
+      }
+      if (curChunk.length > 0) chunks.push(curChunk);
+
+      const importBtn = document.getElementById('btn-mgmt-import-bulk');
+      if (importBtn) {
+        importBtn.disabled = true;
+        importBtn.textContent = 'Importing...';
+      }
+
+      let totalAdded = 0;
+      let totalSkipped = 0;
       try {
-        await apiPostAuction({
-          action: 'add-players',
-          auctionId: currentAuction.id,
-          bulkText
-        });
+        for (const chunk of chunks) {
+          const res = await apiPostAuction({
+            action: 'add-players',
+            auctionId: currentAuction.id,
+            players: chunk,
+            skipDuplicates
+          });
+          totalAdded += Number(res?.addedCount ?? chunk.length);
+          totalSkipped += Number(res?.skippedCount || 0);
+        }
         setElVal('mgmt-pl-bulk', '');
+        clearPendingImportFile();
+        updateBulkImportPreview();
         renderAll();
-        showToast('Bulk players imported cleanly.', 'success');
+        if (totalAdded === 0 && totalSkipped > 0) {
+          showToast(`All ${totalSkipped} player(s) already exist in this pool (0 added).`, 'info');
+        } else {
+          const dupNote = totalSkipped > 0 ? ` (${totalSkipped} duplicate(s) skipped)` : '';
+          showToast(`Imported ${totalAdded} player(s) cleanly${dupNote}.`, 'success');
+        }
       } catch (err) {
         showToast(err.message, 'error');
+      } finally {
+        if (importBtn) {
+          importBtn.disabled = false;
+          importBtn.textContent = 'Import Players';
+        }
       }
     });
 

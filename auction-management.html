@@ -486,11 +486,35 @@
             </div>
 
             <div class="auc-form-card">
-              <h4>Bulk Import Players (CSV Lines)</h4>
-              <p class="auc-help-txt">One player per line: <code>Name, UID, Role, ActiveSkill, Loadout, CustomBasePrice, PrevTeam, PrevPrice</code></p>
+              <h4>Export &amp; Auto-Fill Import Players</h4>
+              <div class="auc-pl-io-bar">
+                <span class="auc-pl-io-label">Export current pool in import-ready format (auto-fills all fields on import):</span>
+                <div class="auc-pl-io-actions">
+                  <button type="button" class="auc-btn-outline" id="btn-mgmt-export-players-csv">Export Players CSV</button>
+                  <button type="button" class="auc-btn-gold" id="btn-mgmt-export-players-json">Export JSON (with Photos)</button>
+                  <button type="button" class="auc-btn-ghost" id="btn-mgmt-copy-players-csv">Copy CSV</button>
+                </div>
+              </div>
+
+              <div class="auc-pl-import-file-block">
+                <label class="auc-label" for="mgmt-pl-import-file">Import Player File (.csv or .json — Auto-Fills Below)</label>
+                <div class="auc-upload-row">
+                  <input type="file" class="auc-input" id="mgmt-pl-import-file" accept=".csv,.json,.txt,text/csv,application/json,text/plain">
+                  <button type="button" class="auc-btn-ghost" id="btn-mgmt-import-file-clear" style="display:none;">Clear File</button>
+                </div>
+              </div>
+
+              <div class="auc-pl-import-preview" id="mgmt-pl-import-preview" style="display:none;"></div>
+
+              <p class="auc-help-txt">Format: <code>Name, UID, Role, ActiveSkill, Loadout, CustomBasePrice, PrevTeam, PrevPrice</code> (paste CSV/JSON or upload a file above)</p>
               <textarea class="auc-textarea" id="mgmt-pl-bulk" rows="6" placeholder="Shadow_IGL, 8821011, IGL, Alok, Bonfire, 2000, Team Dhurandhar, 8000&#10;Viper_Rush, 8821012, Rusher, Tatsuya, Pocket Market, , , 0"></textarea>
-              <div style="margin-top:10px; display:flex; justify-content:flex-end;">
-                <button type="button" class="auc-btn-outline" id="btn-mgmt-import-bulk">Import Bulk Players</button>
+
+              <div class="auc-pl-import-footer">
+                <label class="auc-check-label auc-pl-skip-dup-label">
+                  <input type="checkbox" id="mgmt-pl-skip-duplicates" checked>
+                  Skip duplicates (UID / Name)
+                </label>
+                <button type="button" class="auc-btn-emerald" id="btn-mgmt-import-bulk">Import Players</button>
               </div>
             </div>
           </div>

@@ -2849,3 +2849,212 @@ test('Mega Auction: Live Auction Chat identity isolation, cross-portal sync, rat
   }
 });
 
+test('Mega Auction: Lossless Player Pool Export & Auto-Fill Import (RFC-4180 CSV, JSON + Photos, RTM Re-Link & skipDuplicates)', async () => {
+  const mem = createMemorySupabase();
+
+  try {
+    const samplePhotoPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    const makeAuctionWithTeams = async (title) => {
+      const cr = createRes();
+      await auctionHandler(
+        createReq({
+          method: 'POST',
+          url: '/api/auction',
+          body: { action: 'create-auction', title, managementPassword: 'PoolExport#9', useCplPreset: true }
+        }),
+        cr
+      );
+      assert.equal(cr.statusCode, 201);
+      const aucId = cr.body.auction.id;
+      const cookie = extractCookiesHeader(cr);
+
+      const addT = async (name, tag) => {
+        const tr = createRes();
+        await auctionHandler(
+          createReq({
+            method: 'POST',
+            url: '/api/auction',
+            headers: { cookie },
+            body: { action: 'upsert-team', auctionId: aucId, name, tag, ownerPassword: `${tag.toLowerCase()}-pass` }
+          }),
+          tr
+        );
+        assert.equal(tr.statusCode, 200);
+        return tr.body.auction.teams.find((t) => t.tag === tag);
+      };
+      const tDhu = await addT('Team Dhurandhar', 'DHU');
+      const tApx = await addT('Apex Royals', 'APX');
+      return { aucId, cookie, tDhu, tApx };
+    };
+
+    // 1. Source Auction A & Target Auction B + C (each with distinct fresh team IDs)
+    const aucA = await makeAuctionWithTeams('Source Pool Auction');
+    const aucB = await makeAuctionWithTeams('CSV Target Auction');
+    const aucC = await makeAuctionWithTeams('JSON Target Auction');
+    assert.notEqual(aucA.tDhu.id, aucB.tDhu.id);
+    assert.notEqual(aucA.tDhu.id, aucC.tDhu.id);
+
+    // Non-management caller blocked with 403 on add-players
+    const unauthAdd = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        body: { action: 'add-players', auctionId: aucA.aucId, bulkText: 'Guest,1,Flex' }
+      }),
+      unauthAdd
+    );
+    assert.equal(unauthAdd.statusCode, 403);
+
+    // 2. Test RFC-4180 CSV with UTF-8 BOM, reordered headers, quoted commas, escaped quotes, Excel numbers, 0 vs null custom base
+    const csvImport =
+      '\uFEFFPrevPrice,Name,PrevTeam,Role,ActiveSkill,CustomBasePrice,Loadout,UID\r\n' +
+      '"8,000","Ace ""Pro"" Striker",Team Dhurandhar,Rusher,"Alok, Kelly","5,000","Bonfire, Armor",1001\r\n' +
+      '3500,ZeroBase_Flex,APX,CustomCaptain,Tatsuya,0,Scanner,2002\r\n' +
+      '0,DefaultBase_NoUid,,Sniper,Moco,,Falco,\r\n';
+
+    const csvRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: aucB.cookie },
+        body: { action: 'add-players', auctionId: aucB.aucId, bulkText: csvImport }
+      }),
+      csvRes
+    );
+    assert.equal(csvRes.statusCode, 200);
+    assert.equal(csvRes.body.addedCount, 3);
+    assert.equal(csvRes.body.skippedCount, 0);
+
+    const bPlayers = csvRes.body.auction.players;
+    assert.equal(bPlayers.length, 3);
+    assert.equal(bPlayers[0].name, 'Ace "Pro" Striker');
+    assert.equal(bPlayers[0].uid, '1001');
+    assert.equal(bPlayers[0].activeSkill, 'Alok, Kelly');
+    assert.equal(bPlayers[0].loadout, 'Bonfire, Armor');
+    assert.equal(bPlayers[0].customBasePrice, 5000);
+    assert.equal(bPlayers[0].previousTeamId, aucB.tDhu.id);
+    assert.equal(bPlayers[0].previousTeamName, 'Team Dhurandhar');
+    assert.equal(bPlayers[0].previousPrice, 8000);
+
+    assert.equal(bPlayers[1].name, 'ZeroBase_Flex');
+    assert.equal(bPlayers[1].role, 'CustomCaptain');
+    assert.equal(bPlayers[1].customBasePrice, 0);
+    assert.equal(bPlayers[1].previousTeamId, aucB.tApx.id);
+    assert.equal(bPlayers[1].previousTeamName, 'Apex Royals');
+    assert.equal(bPlayers[1].previousPrice, 3500);
+
+    assert.equal(bPlayers[2].name, 'DefaultBase_NoUid');
+    assert.equal(bPlayers[2].uid, '');
+    assert.equal(bPlayers[2].customBasePrice, null);
+    assert.equal(bPlayers[2].previousTeamId, null);
+    assert.equal(bPlayers[2].previousPrice, 0);
+
+    // 3. Pasted JSON via bulkText + stale source previousTeamId fallback to Name/Tag + photoUrl + skipDuplicates
+    const jsonBulkPayload = JSON.stringify({
+      format: 'vortex-auction-players',
+      version: 1,
+      players: [
+        {
+          name: 'Ace "Pro" Striker',
+          uid: '1001',
+          role: 'Rusher',
+          activeSkill: 'Alok, Kelly',
+          loadout: 'Bonfire, Armor',
+          customBasePrice: 5000,
+          previousTeamId: aucA.tDhu.id,
+          previousTeamName: 'Team Dhurandhar',
+          previousTeamTag: 'DHU',
+          previousPrice: 8000,
+          photoUrl: samplePhotoPng
+        },
+        {
+          name: 'DuplicateUidPlayer',
+          uid: '1001',
+          role: 'Flex'
+        },
+        {
+          name: 'ZeroBase_Flex',
+          uid: '2002',
+          role: 'CustomCaptain',
+          customBasePrice: 0,
+          previousTeamTag: 'APX',
+          previousPrice: 3500
+        },
+        {
+          name: 'DefaultBase_NoUid',
+          uid: '',
+          role: 'Sniper',
+          customBasePrice: null
+        },
+        {
+          name: 'DefaultBase_NoUid',
+          uid: '',
+          role: 'Sniper'
+        },
+        {
+          name: 'DefaultBase_NoUid',
+          uid: '9999',
+          role: 'Sniper'
+        }
+      ]
+    });
+
+    const jsonRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: aucC.cookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucC.aucId,
+          bulkText: jsonBulkPayload,
+          skipDuplicates: true
+        }
+      }),
+      jsonRes
+    );
+    assert.equal(jsonRes.statusCode, 200);
+    assert.equal(jsonRes.body.addedCount, 4);
+    assert.equal(jsonRes.body.skippedCount, 2);
+
+    const cPlayers = jsonRes.body.auction.players;
+    assert.equal(cPlayers.length, 4);
+    assert.equal(cPlayers[0].photoUrl, samplePhotoPng);
+    assert.equal(cPlayers[0].previousTeamId, aucC.tDhu.id);
+    assert.equal(cPlayers[0].previousTeamName, 'Team Dhurandhar');
+    assert.equal(cPlayers[1].customBasePrice, 0);
+    assert.equal(cPlayers[1].previousTeamId, aucC.tApx.id);
+    assert.equal(cPlayers[2].customBasePrice, null);
+    assert.equal(cPlayers[3].uid, '9999');
+
+    // 4. Re-importing same structured 6-item list with skipDuplicates skips all 6 cleanly
+    const reimportRes = createRes();
+    await auctionHandler(
+      createReq({
+        method: 'POST',
+        url: '/api/auction',
+        headers: { cookie: aucC.cookie },
+        body: {
+          action: 'add-players',
+          auctionId: aucC.aucId,
+          players: JSON.parse(jsonBulkPayload).players,
+          skipDuplicates: true
+        }
+      }),
+      reimportRes
+    );
+    assert.equal(reimportRes.statusCode, 200);
+    assert.equal(reimportRes.body.addedCount, 0);
+    assert.equal(reimportRes.body.skippedCount, 6);
+    assert.equal(reimportRes.body.auction.players.length, 4);
+  } finally {
+    mem.restore();
+  }
+});
+
+

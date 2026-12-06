@@ -239,39 +239,182 @@ async function persistAuction(auction, supabaseKey) {
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : auction;
 }
 
+function parseFlexibleNonNegInt(raw, allowNull = false) {
+  if (raw === null || raw === undefined) return allowNull ? null : 0;
+  const cleaned = String(raw).replace(/[,\s]/g, '');
+  if (!cleaned) return allowNull ? null : 0;
+  const num = Math.floor(Number(cleaned));
+  if (Number.isFinite(num) && num >= 0) return num;
+  return allowNull ? null : 0;
+}
+
+function parseCsvRows(rawText) {
+  const input = String(rawText || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      if (!cell.trim()) {
+        cell = '';
+        inQuotes = true;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && input[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+
+  row.push(cell.trim());
+  if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+
+const CSV_HEADER_ALIASES = {
+  name: 'name',
+  player: 'name',
+  playername: 'name',
+  ign: 'name',
+  uid: 'uid',
+  ingameuid: 'uid',
+  playerid: 'uid',
+  id: 'uid',
+  gameid: 'uid',
+  role: 'role',
+  playerrole: 'role',
+  position: 'role',
+  activeskill: 'activeSkill',
+  skill: 'activeSkill',
+  character: 'activeSkill',
+  characterskill: 'activeSkill',
+  loadout: 'loadout',
+  loadoutitem: 'loadout',
+  item: 'loadout',
+  custombaseprice: 'customBasePrice',
+  baseprice: 'customBasePrice',
+  custombase: 'customBasePrice',
+  base: 'customBasePrice',
+  prevteam: 'previousTeamRef',
+  previousteam: 'previousTeamRef',
+  previousteamname: 'previousTeamRef',
+  prevfranchise: 'previousTeamRef',
+  previousfranchise: 'previousTeamRef',
+  rtmteam: 'previousTeamRef',
+  team: 'previousTeamRef',
+  prevteamtag: 'previousTeamTag',
+  previousteamtag: 'previousTeamTag',
+  prevprice: 'previousPrice',
+  previousprice: 'previousPrice',
+  prevseasonprice: 'previousPrice',
+  previousseasonprice: 'previousPrice',
+  finalprice: 'previousPrice',
+  photourl: 'photoUrl',
+  photo: 'photoUrl',
+  avatar: 'photoUrl'
+};
+
+function normalizeCsvHeaderKey(cell) {
+  const k = String(cell || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return CSV_HEADER_ALIASES[k] || null;
+}
+
 function parseBulkPlayersText(rawText) {
-  const lines = String(rawText || '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const trimmed = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!trimmed) return [];
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const data = JSON.parse(trimmed);
+      const arr = Array.isArray(data) ? data : Array.isArray(data?.players) ? data.players : [];
+      return arr
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => ({
+          name: sanitizeText(item.name || item.playerName || '', 50),
+          uid: sanitizeText(item.uid || item.id || '', 32),
+          role: sanitizeText(item.role || 'Flex', 32) || 'Flex',
+          activeSkill: sanitizeText(item.activeSkill || item.skill || '', 40),
+          loadout: sanitizeText(item.loadout || '', 40),
+          customBasePrice: parseFlexibleNonNegInt(item.customBasePrice ?? item.basePrice, true),
+          previousTeamId: sanitizeText(item.previousTeamId || '', 64),
+          previousTeamRef: sanitizeText(item.previousTeamRef || item.previousTeamName || item.prevTeam || '', 50),
+          previousTeamName: sanitizeText(item.previousTeamName || item.prevTeam || '', 50),
+          previousTeamTag: sanitizeText(item.previousTeamTag || item.prevTeamTag || '', 16),
+          previousPrice: parseFlexibleNonNegInt(item.previousPrice ?? item.prevPrice, false),
+          photoUrl: typeof item.photoUrl === 'string' ? item.photoUrl : ''
+        }))
+        .filter((item) => Boolean(item.name));
+    } catch (e) {
+      return [];
+    }
+  }
+
+  const rows = parseCsvRows(trimmed);
+  if (rows.length === 0) return [];
+
+  const firstMapped = rows[0].map(normalizeCsvHeaderKey);
+  const hasNameCol = firstMapped.includes('name');
+  const recognizedCount = firstMapped.filter(Boolean).length;
+  const isHeaderRow = hasNameCol && (recognizedCount >= 2 || rows[0].length === 1);
+  const dataRows = isHeaderRow ? rows.slice(1) : rows;
+  const posKeys = ['name', 'uid', 'role', 'activeSkill', 'loadout', 'customBasePrice', 'previousTeamRef', 'previousPrice', 'photoUrl'];
 
   const parsed = [];
-  for (const line of lines) {
-    // Format: Name, UID, Role, ActiveSkill, Loadout, CustomBasePrice, PreviousTeamName, PreviousPrice
-    const cols = line.split(',').map((c) => c.trim());
-    const name = sanitizeText(cols[0], 50);
-    if (!name || name.toLowerCase() === 'name') continue; // Skip header row if pasted
+  for (const cols of dataRows) {
+    const raw = {};
+    if (isHeaderRow) {
+      firstMapped.forEach((key, idx) => {
+        if (!key) return;
+        if (raw[key] === undefined || raw[key] === '') {
+          raw[key] = cols[idx] ?? '';
+        }
+      });
+    } else {
+      posKeys.forEach((key, idx) => {
+        if (cols[idx] !== undefined) raw[key] = cols[idx];
+      });
+    }
 
-    const uid = sanitizeText(cols[1] || '', 32);
-    const role = sanitizeText(cols[2] || 'Flex', 32) || 'Flex';
-    const activeSkill = sanitizeText(cols[3] || '', 40);
-    const loadout = sanitizeText(cols[4] || '', 40);
-    const customBaseRaw = cols[5] !== undefined && cols[5] !== '' ? Math.floor(Number(cols[5])) : null;
-    const customBasePrice =
-      customBaseRaw !== null && Number.isFinite(customBaseRaw) && customBaseRaw >= 0 ? customBaseRaw : null;
-    const previousTeamRef = sanitizeText(cols[6] || '', 50);
-    const prevPriceRaw = cols[7] !== undefined && cols[7] !== '' ? Math.floor(Number(cols[7])) : 0;
-    const previousPrice = Number.isFinite(prevPriceRaw) && prevPriceRaw >= 0 ? prevPriceRaw : 0;
+    const name = sanitizeText(raw.name, 50);
+    if (!name || name.toLowerCase() === 'name') continue;
 
     parsed.push({
       name,
-      uid,
-      role,
-      activeSkill,
-      loadout,
-      customBasePrice,
-      previousTeamRef,
-      previousPrice
+      uid: sanitizeText(raw.uid || '', 32),
+      role: sanitizeText(raw.role || 'Flex', 32) || 'Flex',
+      activeSkill: sanitizeText(raw.activeSkill || '', 40),
+      loadout: sanitizeText(raw.loadout || '', 40),
+      customBasePrice: parseFlexibleNonNegInt(raw.customBasePrice, true),
+      previousTeamRef: sanitizeText(raw.previousTeamRef || '', 50),
+      previousTeamTag: sanitizeText(raw.previousTeamTag || '', 16),
+      previousPrice: parseFlexibleNonNegInt(raw.previousPrice, false),
+      photoUrl: typeof raw.photoUrl === 'string' ? raw.photoUrl : ''
     });
   }
   return parsed;
@@ -1213,7 +1356,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
     }
 
-    // 11. Add Players (Single or Bulk CSV Text)
+    // 11. Add Players (Single or Bulk CSV / JSON Text)
     if (action === 'add-players') {
       const players = Array.isArray(auction.players) ? [...auction.players] : [];
       const teams = Array.isArray(auction.teams) ? auction.teams : [];
@@ -1229,22 +1372,54 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'No valid players found to add.' });
       }
 
+      const skipDuplicates = body.skipDuplicates === true;
+      const existingUids = new Set(
+        players.map((p) => String(p.uid || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const existingNamesAll = new Set(
+        players.map((p) => String(p.name || '').trim().toLowerCase()).filter(Boolean)
+      );
+
+      let addedCount = 0;
+      let skippedCount = 0;
+
       for (const item of items.slice(0, 200)) {
         const name = sanitizeText(item?.name, 50);
         if (!name) continue;
-        const prevRef = sanitizeText(item?.previousTeamId || item?.previousTeamRef || '', 50);
-        const matchedPrev = teams.find(
-          (t) =>
-            t.id === prevRef ||
-            String(t.name || '').toLowerCase() === prevRef.toLowerCase() ||
-            String(t.tag || '').toLowerCase() === prevRef.toLowerCase()
-        );
+        const uid = sanitizeText(item?.uid || '', 32);
 
-        const customRaw =
-          item?.customBasePrice !== null && item?.customBasePrice !== undefined && item?.customBasePrice !== ''
-            ? Math.max(0, Math.floor(Number(item.customBasePrice)))
-            : null;
-        const prevPrice = Math.max(0, Math.floor(Number(item?.previousPrice) || 0));
+        const uidKey = uid.trim().toLowerCase();
+        const nameKey = name.trim().toLowerCase();
+        if (skipDuplicates) {
+          const isDup = uidKey ? existingUids.has(uidKey) : existingNamesAll.has(nameKey);
+          if (isDup) {
+            skippedCount++;
+            continue;
+          }
+        }
+
+        const prevRefs = [
+          item?.previousTeamId,
+          item?.previousTeamRef,
+          item?.previousTeamName,
+          item?.previousTeamTag
+        ]
+          .map((r) => sanitizeText(r || '', 50))
+          .filter(Boolean);
+
+        let matchedPrev = null;
+        for (const ref of prevRefs) {
+          const refLow = ref.toLowerCase();
+          matchedPrev =
+            teams.find((t) => t.id === ref) ||
+            teams.find((t) => String(t.name || '').trim().toLowerCase() === refLow) ||
+            teams.find((t) => String(t.tag || '').trim().toLowerCase() === refLow) ||
+            null;
+          if (matchedPrev) break;
+        }
+
+        const customBasePrice = parseFlexibleNonNegInt(item?.customBasePrice, true);
+        const prevPrice = parseFlexibleNonNegInt(item?.previousPrice, false);
         const photoCheck = sanitizePlayerPhoto(item?.photoUrl);
         if (!photoCheck.ok) {
           return res.status(400).json({ error: photoCheck.error });
@@ -1253,12 +1428,12 @@ export default async function handler(req, res) {
         players.push({
           id: 'pl_' + crypto.randomBytes(5).toString('hex'),
           name,
-          uid: sanitizeText(item?.uid || '', 32),
+          uid,
           role: sanitizeText(item?.role || 'Flex', 32) || 'Flex',
           activeSkill: sanitizeText(item?.activeSkill || '', 40),
           loadout: sanitizeText(item?.loadout || '', 40),
           photoUrl: photoCheck.value,
-          customBasePrice: customRaw !== null && Number.isFinite(customRaw) ? customRaw : null,
+          customBasePrice,
           previousTeamId: matchedPrev ? matchedPrev.id : null,
           previousTeamName: matchedPrev ? matchedPrev.name : '',
           previousPrice: prevPrice,
@@ -1269,11 +1444,27 @@ export default async function handler(req, res) {
           viaRtm: false,
           orderIndex: nextOrder++
         });
+
+        addedCount++;
+        if (uidKey) existingUids.add(uidKey);
+        existingNamesAll.add(nameKey);
       }
 
-      auction.players = players;
-      auction = await persistAuction(auction, supabaseKey);
-      return res.status(200).json({ success: true, auction: sanitizeAuctionForClient(auction, ctx) });
+      if (addedCount === 0 && skippedCount === 0) {
+        return res.status(400).json({ error: 'No valid players found to add.' });
+      }
+
+      if (addedCount > 0) {
+        auction.players = players;
+        auction = await persistAuction(auction, supabaseKey);
+      }
+
+      return res.status(200).json({
+        success: true,
+        addedCount,
+        skippedCount,
+        auction: sanitizeAuctionForClient(auction, ctx)
+      });
     }
 
     // 12. Edit Player (Including Base Price, Skill, Photo, Previous Team, Retention / Manual Roster Assignment!)
